@@ -1,106 +1,239 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
-import pulp
+import plotly.express as px
+import plotly.graph_objects as go
+from sqlalchemy import create_engine
 
-# --- Page Configuration ---
-st.set_page_config(page_title="Hardware Optimization Dashboard", layout="wide")
-st.title("Datacenter Hardware Optimization Dashboard")
+# --- 1. PAGE CONFIGURATION ---
+st.set_page_config(
+    page_title="Datacenter Dispatch Operator",
+    page_icon="⚡",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
 
-# --- 1. Neon Database Connection ---
-st.header("1. Neon Database Connection Test")
+# --- 2. HARDWARE PROFILES (Fixed Electrical Specs per Node) ---
+HARDWARE_PROFILES = {
+    "NVIDIA DGX H100 (8x H100)": {
+        "active_kw": 10.2,
+        "idle_kw": 2.5,
+        "off_kw": 0.1,
+        "tokens_per_sec": 12000,
+    },
+    "NVIDIA HGX H200 (8x H200)": {
+        "active_kw": 10.8,
+        "idle_kw": 2.7,
+        "off_kw": 0.1,
+        "tokens_per_sec": 16500,
+    },
+    "NVIDIA DGX B200 (8x B200)": {
+        "active_kw": 14.3,
+        "idle_kw": 3.4,
+        "off_kw": 0.15,
+        "tokens_per_sec": 28000,
+    },
+    "NVIDIA DGX A100 (8x A100)": {
+        "active_kw": 6.5,
+        "idle_kw": 1.6,
+        "off_kw": 0.08,
+        "tokens_per_sec": 5500,
+    },
+}
 
-# Streamlit's st.connection works natively with PostgreSQL databases like Neon.
-# It requires SQLAlchemy and psycopg2-binary in your requirements.txt.
-try:
-    # This expects a secret named "NEON_URL" in your Streamlit secrets.
-    conn = st.connection("neon", type="sql", url=st.secrets["NEON_URL"])
-    
-    # Uncomment the below lines to test an actual query once your database is populated:
-    # df_neon = conn.query("SELECT 1 AS test_connection;", ttl="10m")
-    # st.write("Data from Neon:", df_neon)
-    
-    st.success("Successfully connected to Neon Database!")
-except Exception as e:
-    st.warning("Neon Database connection is not fully configured.")
-    st.info("Ensure you have added your connection string as 'NEON_URL' in Streamlit Secrets.")
-    with st.expander("View connection error"):
-        st.error(e)
+# --- 3. DATA LOADER (Neon DB with Local Fallback) ---
+@st.cache_data(ttl=300)
+def load_demand_data():
+    try:
+        db_url = st.secrets["NEON_API"]
+        engine = create_engine(db_url)
+        # Update table/column names below if your Neon schema differs
+        query = "SELECT timestamp, forecasted_tokens FROM token_demand ORDER BY timestamp ASC"
+        df = pd.read_sql(query, engine)
+        df["timestamp"] = pd.to_datetime(df["timestamp"])
+        return df, True
+    except Exception:
+        # Fallback synthetic 7-day hourly forecast so UI works without DB connection
+        dates = pd.date_range(start="2026-12-01", periods=168, freq="h")
+        hour_of_day = dates.hour
+        diurnal = 0.55 + 0.35 * np.sin((hour_of_day - 6) * np.pi / 12)
+        noise = np.random.default_rng(42).normal(0, 0.04, size=len(dates))
+        demand = np.clip((diurnal + noise) * 85_000_000, 10_000_000, 110_000_000)
+        df = pd.DataFrame({
+            "timestamp": dates,
+            "forecasted_tokens": demand.astype(int)
+        })
+        return df, False
 
-# --- 2. Data Loading & Forecasting (Cached for Performance) ---
-@st.cache_data
-def load_and_prepare_data():
-    BASE = 'https://github.com/HPMLL/BurstGPT/releases/download/v2.0/'
-    BurstGPT_1 = pd.read_csv(BASE + 'BurstGPT_1.csv', on_bad_lines='skip')
-    
-    # Add relative time features
-    BurstGPT_1['day'] = (BurstGPT_1['Timestamp'] // 86400).astype(int)
-    seconds_into_day = BurstGPT_1['Timestamp'] % 86400
-    BurstGPT_1['hour'] = (seconds_into_day // 3600).astype(int)
-    
-    # Filter for ChatGPT and aggregate hourly
-    chat3gpt = BurstGPT_1[BurstGPT_1['Model'] == 'ChatGPT']
-    hourly_demand = chat3gpt.groupby('hour')['Total tokens'].sum().reset_index()
-    
-    return hourly_demand
+# --- 4. SIDEBAR: OPERATOR CONTROLS ---
+with st.sidebar:
+    st.title("⚙️ Facility Settings")
+    st.caption("Configure your datacenter hardware and local utility rates.")
+    st.divider()
 
-st.header("2. Hourly Token Demand Forecast")
-with st.spinner("Fetching and processing data..."):
-    hourly_df = load_and_prepare_data()
-    st.line_chart(hourly_df, x='hour', y='Total tokens')
+    # Machine Type
+    selected_hw = st.selectbox(
+        "Hardware Architecture",
+        options=list(HARDWARE_PROFILES.keys()),
+        index=0
+    )
+    hw = HARDWARE_PROFILES[selected_hw]
 
-# --- 3. Optimization Model (DGX H100) ---
-st.header("3. DGX H100 Baseline Cost Comparison")
+    # Display fixed electrical specs for the chosen machine
+    st.markdown(
+        f"""
+        **Fixed Power Profile (per node):**
+        * Active: `{hw['active_kw']} kW` | Idle: `{hw['idle_kw']} kW` | Off: `{hw['off_kw']} kW`
+        * Max Throughput: `{hw['tokens_per_sec']:,} tok/s`
+        """
+    )
+    st.divider()
 
-@st.cache_data
-def run_baseline_optimization(hourly_data):
-    MAX_NODES = 10000
-    NODE_THROUGHPUT_PER_SEC = 62413.08
-    UTILIZATION_CAP = 0.80
-    NODE_HOURLY_CAPACITY = NODE_THROUGHPUT_PER_SEC * 3600
-    EFFECTIVE_NODE_HOURLY_CAPACITY = NODE_HOURLY_CAPACITY * UTILIZATION_CAP
-    ACTIVE_POWER_KW = 10.2
-    IDLE_POWER_KW = 1.8
-    POWERED_OFF_KW = 0.0
-    COST_PER_KWH = 0.26
-    PUE = 1.2
-    HOURS = 24
+    # Fleet Size & Utility Cost
+    total_nodes = st.number_input(
+        "Total Fleet Size (Nodes)",
+        min_value=100,
+        max_value=100_000,
+        value=10_000,
+        step=500
+    )
 
-    demand_series = hourly_data.tail(HOURS)['Total tokens'].values
-    peak_demand = np.max(demand_series) if len(demand_series) > 0 else 0
-    nodes_needed_peak = int(np.ceil(peak_demand / EFFECTIVE_NODE_HOURLY_CAPACITY))
-    nodes_needed_peak = max(1, min(nodes_needed_peak, MAX_NODES))
+    electricity_cost = st.number_input(
+        "Electricity Rate ($ / kWh)",
+        min_value=0.01,
+        max_value=1.00,
+        value=0.12,
+        step=0.01,
+        format="%.2f"
+    )
 
-    def compute_facility_cost(active_nodes, idle_nodes, powered_off_nodes):
-        hourly_node_kw = (active_nodes * ACTIVE_POWER_KW) + (idle_nodes * IDLE_POWER_KW) + (powered_off_nodes * POWERED_OFF_KW)
-        facility_power_kw = hourly_node_kw * PUE
-        total_kwh = facility_power_kw * HOURS
-        total_cost = total_kwh * COST_PER_KWH
-        return total_kwh, total_cost
+    utilization_cap = st.slider(
+        "Max Utilization Cap (%)",
+        min_value=50,
+        max_value=100,
+        value=80,
+        help="Maximum percentage of node throughput used before spinning up additional nodes."
+    )
 
-    results = []
-    
-    # Scenario 1
-    kwh_100, cost_100 = compute_facility_cost(MAX_NODES, 0, 0)
-    results.append({"Scenario": "1. 100% Max Capacity (Static)", "Active Nodes": MAX_NODES, "Idle Nodes": 0, "Off Nodes": 0, "1-Day Electricity (kWh)": kwh_100, "1-Day Cost ($)": cost_100, "Daily Savings ($)": 0.00})
-    
-    # Scenario 2
-    kwh_80_20, cost_80_20 = compute_facility_cost(int(0.80 * MAX_NODES), int(0.20 * MAX_NODES), 0)
-    results.append({"Scenario": "2. Static 80% Active / 20% Idle", "Active Nodes": int(0.80 * MAX_NODES), "Idle Nodes": int(0.20 * MAX_NODES), "Off Nodes": 0, "1-Day Electricity (kWh)": kwh_80_20, "1-Day Cost ($)": cost_80_20, "Daily Savings ($)": cost_100 - cost_80_20})
-    
-    # Scenario 3
-    kwh_peak, cost_peak = compute_facility_cost(nodes_needed_peak, 0, MAX_NODES - nodes_needed_peak)
-    results.append({"Scenario": "3. Static Peak Load (80% Util Cap)", "Active Nodes": nodes_needed_peak, "Idle Nodes": 0, "Off Nodes": MAX_NODES - nodes_needed_peak, "1-Day Electricity (kWh)": kwh_peak, "1-Day Cost ($)": cost_peak, "Daily Savings ($)": cost_100 - cost_peak})
+    warm_buffer_pct = st.slider(
+        "Warm Idle Buffer (%)",
+        min_value=0,
+        max_value=25,
+        value=5,
+        help="Percentage of active nodes kept in warm-idle standby for sudden traffic spikes."
+    )
 
-    return pd.DataFrame(results)
+# --- 5. VECTORIZED DISPATCH CALCULATION ---
+df_raw, is_live_db = load_demand_data()
+df = df_raw.copy()
 
-df_summary = run_baseline_optimization(hourly_df)
+effective_tps_per_node = hw["tokens_per_sec"] * (utilization_cap / 100.0)
+max_fleet_capacity = total_nodes * effective_tps_per_node
 
-# Highlight specific metrics at the top
-col1, col2 = st.columns(2)
-with col1:
-    st.metric("100% Capacity Cost", f"${df_summary.iloc[0]['1-Day Cost ($)']:,.2f}")
-with col2:
-    st.metric("Peak Load Scenario Savings", f"${df_summary.iloc[2]['Daily Savings ($)']:,.2f}")
+df["active_nodes"] = np.ceil(df["forecasted_tokens"] / effective_tps_per_node).clip(0, total_nodes).astype(int)
+df["idle_nodes"] = np.ceil(df["active_nodes"] * (warm_buffer_pct / 100.0)).clip(0, total_nodes - df["active_nodes"]).astype(int)
+df["off_nodes"] = (total_nodes - df["active_nodes"] - df["idle_nodes"]).clip(0, total_nodes).astype(int)
 
-st.dataframe(df_summary, use_container_width=True)
+df["power_kw"] = (
+    df["active_nodes"] * hw["active_kw"]
+    + df["idle_nodes"] * hw["idle_kw"]
+    + df["off_nodes"] * hw["off_kw"]
+)
+df["power_mw"] = df["power_kw"] / 1000.0
+df["hourly_cost_usd"] = df["power_kw"] * electricity_cost
+
+# --- 6. MAIN DASHBOARD HEADER & KPIs ---
+st.title("⚡ Datacenter Hardware Dispatch")
+if not is_live_db:
+    st.caption("🟡 Running on simulated forecast data (Neon secret not detected locally).")
+else:
+    st.caption("🟢 Connected to live Neon PostgreSQL forecast database.")
+
+col1, col2, col3, col4 = st.columns(4)
+col1.metric("Peak Token Demand", f"{df['forecasted_tokens'].max() / 1e6:.1f}M /s")
+col2.metric("Peak Active Nodes", f"{df['active_nodes'].max():,}", f"of {total_nodes:,} total")
+col3.metric("Total Energy (7d)", f"{df['power_mw'].sum():,.0f} MWh")
+col4.metric("Est. Power Cost (7d)", f"${df['hourly_cost_usd'].sum():,.0f}")
+
+st.divider()
+
+# --- 7. TABBED OPERATOR VIEWS ---
+tab_demand, tab_dispatch, tab_cost = st.tabs([
+    "📈 Token Demand Forecast",
+    "🖥️ Fleet Dispatch Schedule",
+    "💰 Power & Cost Analysis"
+])
+
+with tab_demand:
+    st.subheader("Forecasted Token Demand vs. Fleet Capacity")
+    fig_demand = go.Figure()
+    fig_demand.add_trace(go.Scatter(
+        x=df["timestamp"],
+        y=df["forecasted_tokens"],
+        mode="lines",
+        name="Forecasted Demand",
+        line=dict(color="#2563EB", width=2.5),
+        fill="tozeroy",
+        fillcolor="rgba(37, 99, 235, 0.1)"
+    ))
+    fig_demand.add_hline(
+        y=max_fleet_capacity,
+        line_dash="dash",
+        line_color="#DC2626",
+        annotation_text=f"Max Capacity ({utilization_cap}% Cap): {max_fleet_capacity/1e6:.1f}M tok/s"
+    )
+    fig_demand.update_layout(
+        xaxis_title="Time",
+        yaxis_title="Tokens / Second",
+        hovermode="x unified",
+        margin=dict(l=0, r=0, t=20, b=0),
+        height=420
+    )
+    st.plotly_chart(fig_demand, use_container_width=True)
+
+with tab_dispatch:
+    st.subheader("Node State Allocation Over Time")
+    fig_fleet = px.area(
+        df,
+        x="timestamp",
+        y=["active_nodes", "idle_nodes", "off_nodes"],
+        labels={"value": "Number of Nodes", "timestamp": "Time", "variable": "Node State"},
+        color_discrete_map={
+            "active_nodes": "#10B981",
+            "idle_nodes": "#F59E0B",
+            "off_nodes": "#64748B"
+        }
+    )
+    fig_fleet.update_layout(
+        hovermode="x unified",
+        margin=dict(l=0, r=0, t=20, b=0),
+        height=420
+    )
+    st.plotly_chart(fig_fleet, use_container_width=True)
+
+with tab_cost:
+    st.subheader("Power Draw (MW) & Hourly Utility Spend")
+    c1, c2 = st.columns(2)
+    with c1:
+        fig_mw = px.line(
+            df, x="timestamp", y="power_mw",
+            title="Total Facility Power Draw (MW)",
+            labels={"power_mw": "Megawatts (MW)", "timestamp": "Time"}
+        )
+        fig_mw.update_traces(line_color="#7C3AED")
+        st.plotly_chart(fig_mw, use_container_width=True)
+    with c2:
+        fig_cost = px.bar(
+            df, x="timestamp", y="hourly_cost_usd",
+            title="Hourly Electricity Cost ($ USD)",
+            labels={"hourly_cost_usd": "Cost ($)", "timestamp": "Time"}
+        )
+        fig_cost.update_traces(marker_color="#059669")
+        st.plotly_chart(fig_cost, use_container_width=True)
+
+    st.download_button(
+        label="⬇️ Export Dispatch Schedule (CSV)",
+        data=df.to_csv(index=False).encode("utf-8"),
+        file_name="datacenter_dispatch_schedule.csv",
+        mime="text/csv"
+    )

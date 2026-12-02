@@ -4,3 +4,4 @@ numpy
 pulp
 SQLAlchemy
 psycopg2-binary
+plotly
