@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+/* Design tokens. Dark is the default operator theme; light via data-theme="light". */
+:root {
+  color-scheme: dark;
+  --page: #0b0b0b;
+  --surface: #151515;
+  --surface-2: #1d1d1d;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --text-muted: #6f6f6f;
+  --grid: #2a2a2a;
+  --axis: #474747;
+  --accent: #338ced;
+  --accent-ink: #ffffff;
+  --series-active: #338ced;
+  --series-idle: #e76624;
+  --series-off: #5b5b5b;
+  --series-power: #338ced;
+  --series-cost: #00a888;
+  --wl-gpt35: #00a888;
+  --wl-gpt4: #9887ef;
+  --reference: #eb6263;
+  --good: #53c556;
+  --critical: #eb6263;
+  --warning: #fbb315;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --page: #f4f5f6;
+  --surface: #ffffff;
+  --surface-2: #f7f7f8;
+  --border: rgba(11, 11, 11, 0.09);
+  --border-strong: rgba(11, 11, 11, 0.18);
+  --text-primary: #191919;
+  --text-secondary: #5f5f5f;
+  --text-muted: #8a8a8a;
+  --grid: #ececec;
+  --axis: #c2c2c2;
+  --accent: #257de0;
+  --accent-ink: #ffffff;
+  --series-active: #257de0;
+  --series-idle: #f47230;
+  --series-off: #b9bec5;
+  --series-power: #257de0;
+  --series-cost: #00a080;
+  --wl-gpt35: #00b894;
+  --wl-gpt4: #6a4ce2;
+  --reference: #dc3c3d;
+  --good: #006c10;
+  --critical: #dc3c3d;
+  --warning: #b07800;
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-ink: var(--text-primary);
+  --color-ink-2: var(--text-secondary);
+  --color-ink-3: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-good: var(--good);
+  --color-critical: var(--critical);
+  --color-warning: var(--warning);
+  --font-sans: var(--font-geist-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+html,
+body {
+  background: var(--page);
+  color: var(--text-primary);
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Range slider */
+input[type="range"] {
+  accent-color: var(--accent);
+}
+
+/* Recharts: kill the default focus outline on the svg wrapper */
+.recharts-wrapper:focus,
+.recharts-surface:focus {
+  outline: none;
+}

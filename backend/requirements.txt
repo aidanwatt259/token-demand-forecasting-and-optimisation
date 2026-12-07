@@ -1,0 +1,11 @@
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30
+pydantic>=2.7
+pulp>=2.8
+highspy>=1.7
+pandas>=2.2
+numpy>=1.26
+SQLAlchemy>=2.0
+psycopg[binary]>=3.2
+python-dotenv>=1.0
+lightgbm>=4.3
