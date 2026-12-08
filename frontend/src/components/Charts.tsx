@@ -13,7 +13,7 @@ import {
   YAxis,
   type TooltipProps,
 } from "recharts";
-import type { FacilityRow, PoolResult, PoolRow } from "@/lib/api";
+import type { PoolResult, PoolRow } from "@/lib/api";
 import { WORKLOAD_COLOR } from "@/lib/api";
 import { fmtCompact, fmtInt, fmtNum, fmtTick, fmtTime, fmtUsd, fmtUsdCompact, timeTicks } from "@/lib/format";
 
@@ -164,29 +164,36 @@ export function FleetChart({ pool }: { pool: PoolResult }) {
   );
 }
 
-/* ---------- Tab 3: facility power + cost, stacked by workload ---------- */
+/* ---------- Tab 3: datacenter power + cost ---------- */
 
-export function FacilityPowerChart({ rows, pools, maxMw }: { rows: FacilityRow[]; pools: PoolResult[]; maxMw: number | null }) {
-  const series = pools.map((p) => ({
-    key: `power_mw_${p.workload}`,
-    label: p.label,
-    color: WORKLOAD_COLOR[p.workload],
-    fmt: (n: number) => `${fmtNum(n, 2)} MW`,
-  }));
-  const Tip = makeTooltip<FacilityRow>(series, (r) => (
-    <div className="mt-1 flex justify-between gap-4 border-t border-line pt-1 text-ink-2">
-      <span>Facility total</span>
-      <span className="font-medium tabular text-ink">{fmtNum(r.power_mw, 2)} MW</span>
-    </div>
-  ));
+export function PowerChart({ pool, maxMw }: { pool: PoolResult; maxMw: number | null }) {
+  const rows = pool.schedule;
+  const color = WORKLOAD_COLOR[pool.workload];
+  const Tip = makeTooltip<PoolRow>(
+    [{ key: "power_mw", label: "Power draw", color, fmt: (n) => `${fmtNum(n, 2)} MW` }],
+    (r) =>
+      maxMw != null ? (
+        <div className="mt-1 flex justify-between gap-4 border-t border-line pt-1 text-ink-2">
+          <span>Headroom to cap</span>
+          <span className="font-medium tabular text-ink">{fmtNum(maxMw - r.power_mw, 2)} MW</span>
+        </div>
+      ) : null,
+  );
   const yMax = niceCeil(Math.max(maxMw ?? 0, ...rows.map((r) => r.power_mw)) * 1.08);
+  const gid = `powerFill-${pool.workload}`;
   return (
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={rows} margin={MARGIN}>
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity={0.35} />
+            <stop offset="100%" stopColor={color} stopOpacity={0.04} />
+          </linearGradient>
+        </defs>
         {GRID}
         <XAxis dataKey="timestamp" ticks={timeTicks(rows)} tickFormatter={fmtTick} {...AXIS} />
         <YAxis
-          tickFormatter={(n) => fmtNum(n, 0)}
+          tickFormatter={(n) => fmtNum(n, yMax < 10 ? 1 : 0)}
           domain={[0, yMax]}
           ticks={[0, 1, 2, 3, 4, 5].map((k) => (yMax * k) / 5)}
           width={44}
@@ -194,19 +201,15 @@ export function FacilityPowerChart({ rows, pools, maxMw }: { rows: FacilityRow[]
           axisLine={false}
         />
         <Tooltip content={<Tip />} cursor={CURSOR} />
-        {series.map((s) => (
-          <Area
-            key={s.key}
-            type="monotone"
-            dataKey={s.key}
-            stackId="mw"
-            stroke="var(--surface)"
-            strokeWidth={1.5}
-            fill={s.color}
-            fillOpacity={0.9}
-            isAnimationActive={false}
-          />
-        ))}
+        <Area
+          type="monotone"
+          dataKey="power_mw"
+          stroke={color}
+          strokeWidth={2}
+          fill={`url(#${gid})`}
+          activeDot={{ r: 4, stroke: "var(--surface)", strokeWidth: 2 }}
+          isAnimationActive={false}
+        />
         {maxMw != null && (
           <ReferenceLine
             y={maxMw}
@@ -221,19 +224,10 @@ export function FacilityPowerChart({ rows, pools, maxMw }: { rows: FacilityRow[]
   );
 }
 
-export function FacilityCostChart({ rows, pools }: { rows: FacilityRow[]; pools: PoolResult[] }) {
-  const series = pools.map((p) => ({
-    key: `cost_usd_${p.workload}`,
-    label: p.label,
-    color: WORKLOAD_COLOR[p.workload],
-    fmt: fmtUsd,
-  }));
-  const Tip = makeTooltip<FacilityRow>(series, (r) => (
-    <div className="mt-1 flex justify-between gap-4 border-t border-line pt-1 text-ink-2">
-      <span>Facility total</span>
-      <span className="font-medium tabular text-ink">{fmtUsd(r.cost_usd)}</span>
-    </div>
-  ));
+export function CostChart({ pool }: { pool: PoolResult }) {
+  const rows = pool.schedule;
+  const color = WORKLOAD_COLOR[pool.workload];
+  const Tip = makeTooltip<PoolRow>([{ key: "cost_usd", label: "Utility cost", color, fmt: fmtUsd }]);
   return (
     <ResponsiveContainer width="100%" height="100%">
       <BarChart data={rows} margin={MARGIN} barCategoryGap={2}>
@@ -241,18 +235,7 @@ export function FacilityCostChart({ rows, pools }: { rows: FacilityRow[]; pools:
         <XAxis dataKey="timestamp" ticks={timeTicks(rows)} tickFormatter={fmtTick} {...AXIS} />
         <YAxis tickFormatter={fmtUsdCompact} width={48} {...AXIS} axisLine={false} />
         <Tooltip content={<Tip />} cursor={{ fill: "var(--grid)", opacity: 0.6 }} />
-        {series.map((s, i) => (
-          <Bar
-            key={s.key}
-            dataKey={s.key}
-            stackId="cost"
-            fill={s.color}
-            stroke="var(--surface)"
-            strokeWidth={1}
-            radius={i === series.length - 1 ? [2, 2, 0, 0] : 0}
-            isAnimationActive={false}
-          />
-        ))}
+        <Bar dataKey="cost_usd" fill={color} radius={[2, 2, 0, 0]} isAnimationActive={false} />
       </BarChart>
     </ResponsiveContainer>
   );

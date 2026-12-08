@@ -5,34 +5,21 @@ import {
   API_URL,
   CONFIG_FALLBACK,
   WORKLOAD_COLOR,
+  defaultParams,
   fetchConfig,
   retrainForecasts,
   runOptimization,
   type AppConfig,
   type OptimizeParams,
   type OptimizeResponse,
+  type WorkloadId,
+  withPairingDefaults,
 } from "@/lib/api";
 import { fmtCompact, fmtInt, fmtNum, fmtTime, fmtUsd, resultToCsv } from "@/lib/format";
 import Sidebar from "./Sidebar";
 import KpiStrip from "./KpiStrip";
 import ForecastCard from "./ForecastCard";
-import { DemandChart, FacilityCostChart, FacilityPowerChart, FleetChart, FLEET_STATES, Legend } from "./Charts";
-
-function defaultParams(cfg: AppConfig): OptimizeParams {
-  return {
-    electricity_rate: 0.12,
-    pue: 1.0,
-    facility_max_mw: null,
-    workloads: cfg.workloads.map((w) => ({
-      workload: w.id,
-      hardware_type: w.default_hardware,
-      total_units: w.default_units,
-      utilization_cap: 80,
-      warm_buffer_pct: 5,
-      demand_scale: w.default_demand_scale,
-    })),
-  };
-}
+import { CostChart, DemandChart, FleetChart, FLEET_STATES, Legend, PowerChart } from "./Charts";
 
 const TABS = [
   { id: "demand", label: "Token Demand Forecast" },
@@ -161,26 +148,40 @@ export default function Dashboard() {
     }
   };
 
+  const switchWorkload = (workload: WorkloadId) => {
+    const next = withPairingDefaults(config, { ...params, workload });
+    setParams(next);
+    run(next);
+  };
+
   const exportCsv = () => {
     if (!result) return;
     const blob = new Blob([resultToCsv(result)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `facility_dispatch_${result.facility.schedule[0]?.timestamp.slice(0, 10) ?? "plan"}.csv`;
+    a.download = `dispatch_${result.pool.workload}_${result.pool.hardware.id}_${result.pool.schedule[0]?.timestamp.slice(0, 10) ?? "plan"}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   const dirty = ranParams !== null && JSON.stringify(ranParams) !== JSON.stringify(params);
   const fac = result?.facility;
-  const pools = result?.pools ?? [];
-  const allNeon = pools.length > 0 && pools.every((p) => p.data_source === "neon");
+  const pool = result?.pool;
+  const hwShort = pool?.hardware.name.split(" (")[0] ?? "";
   const dimmed = loading && result ? "opacity-60 transition" : "transition";
 
   return (
     <div className="flex min-h-screen flex-col lg:flex-row">
-      <Sidebar config={config} params={params} onChange={setParams} onRun={() => run(params)} loading={loading} dirty={dirty} />
+      <Sidebar
+        config={config}
+        params={params}
+        onChange={setParams}
+        onSwitchWorkload={switchWorkload}
+        onRun={() => run(params)}
+        loading={loading}
+        dirty={dirty}
+      />
 
       <main className="min-w-0 flex-1 lg:h-screen lg:overflow-y-auto">
         <div className="mx-auto flex max-w-[1400px] flex-col gap-4 px-4 py-5 sm:px-6">
@@ -189,17 +190,17 @@ export default function Dashboard() {
             <div>
               <h1 className="text-lg font-semibold tracking-tight">Datacenter Hardware Dispatch</h1>
               <p className="text-xs text-ink-3">
-                {result
-                  ? `${pools.map((p) => `${p.label} on ${fmtInt(p.summary.total_units)} × ${p.hardware.name.split(" (")[0]}`).join("  ·  ")}  ·  $${ranParams?.electricity_rate}/kWh`
-                  : "Per-workload LightGBM forecasts → mixed-integer dispatch (PuLP)"}
+                {pool
+                  ? `${pool.label} on ${fmtInt(pool.summary.total_units)} × ${hwShort}  ·  $${ranParams?.electricity_rate}/kWh`
+                  : "LightGBM demand forecast → mixed-integer dispatch (PuLP)"}
               </p>
             </div>
             <div className="flex items-center gap-2 text-xs">
-              {fac && (
+              {pool && fac && (
                 <>
                   <span className="flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-ink-2">
-                    <span className={`h-1.5 w-1.5 rounded-full ${allNeon ? "bg-good" : "bg-warning"}`} />
-                    {allNeon ? "Live Neon forecasts" : "Synthetic forecast in use"}
+                    <span className={`h-1.5 w-1.5 rounded-full ${pool.data_source === "neon" ? "bg-good" : "bg-warning"}`} />
+                    {pool.data_source === "neon" ? "Live Neon forecast" : "Synthetic forecast in use"}
                   </span>
                   <span className="hidden rounded-md border border-line px-2.5 py-1.5 text-ink-2 sm:inline">
                     Solver {fac.summary.solver_status} · {fmtInt(fac.summary.solve_time_ms)} ms
@@ -246,110 +247,82 @@ export default function Dashboard() {
               </div>
             )}
 
-            {result && tab === "demand" && (
+            {pool && tab === "demand" && (
               <>
-                <div className="grid gap-4 2xl:grid-cols-2">
-                  {pools.map((p) => {
-                    const wp = ranParams?.workloads.find((w) => w.workload === p.workload);
-                    return (
-                      <Panel
-                        key={p.workload}
-                        title={<WorkloadTitle workload={p.workload} label={`${p.label} output token demand`} hw={p.hardware.name.split(" (")[0]} />}
-                        subtitle={`Output tok/s at ${fmtInt(wp?.demand_scale ?? 1)}× trace scale · capacity = ${fmtInt(p.summary.total_units)} ${p.unit}s × ${fmtInt(p.summary.tps_per_unit)} tok/s × ${wp?.utilization_cap}% cap`}
-                        right={
-                          <Legend
-                            items={[
-                              { label: "Forecast", color: WORKLOAD_COLOR[p.workload] },
-                              { label: "Max capacity", color: "var(--reference)", dashed: true },
-                            ]}
-                          />
-                        }
-                      >
-                        <DemandChart pool={p} />
-                      </Panel>
-                    );
-                  })}
-                </div>
+                <Panel
+                  title={<WorkloadTitle workload={pool.workload} label={`${pool.label} output token demand`} hw={hwShort} />}
+                  subtitle={`Output tok/s at ${fmtInt(ranParams?.demand_scale ?? 1)}× trace scale · capacity = ${fmtInt(pool.summary.total_units)} ${pool.unit}s × ${fmtInt(pool.summary.tps_per_unit)} tok/s × ${ranParams?.utilization_cap}% cap`}
+                  right={
+                    <Legend
+                      items={[
+                        { label: "Forecast", color: WORKLOAD_COLOR[pool.workload] },
+                        { label: "Max capacity", color: "var(--reference)", dashed: true },
+                      ]}
+                    />
+                  }
+                >
+                  <DemandChart pool={pool} />
+                </Panel>
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-sm font-semibold text-ink">Forecast models</h2>
+                  <h2 className="text-sm font-semibold text-ink">Forecast model</h2>
                   <div className="flex items-center gap-3">
                     {retrainError && <span className="text-xs text-critical">{retrainError}</span>}
                     <button
                       onClick={retrain}
                       disabled={retraining}
+                      title="Retrains the GPT-3.5 and GPT-4 models so either stream is current"
                       className="flex items-center gap-2 rounded-md border border-line-strong px-3 py-1.5 text-xs text-ink-2 transition hover:text-ink disabled:cursor-wait disabled:opacity-70"
                     >
                       {retraining && <span className="h-3 w-3 animate-spin rounded-full border-2 border-line-strong border-t-accent" />}
-                      {retraining ? "Retraining both models…" : "↻ Retrain forecasts"}
+                      {retraining ? "Retraining forecasts…" : "↻ Retrain forecasts"}
                     </button>
                   </div>
                 </div>
-                <div className="grid gap-4 xl:grid-cols-2">
-                  {pools.map((p) => (
-                    <ForecastCard key={p.workload} pool={p} />
-                  ))}
-                </div>
+                <ForecastCard pool={pool} />
               </>
             )}
 
-            {result && tab === "fleet" && (
-              <div className="grid gap-4 2xl:grid-cols-2">
-                {pools.map((p) => (
-                  <Panel
-                    key={p.workload}
-                    title={<WorkloadTitle workload={p.workload} label={`${p.label} fleet`} hw={p.hardware.name.split(" (")[0]} />}
-                    subtitle={`${p.unit}s per state · peak ${fmtInt(p.summary.peak_active)} of ${fmtInt(p.summary.total_units)} active · avg utilization ${fmtNum(p.summary.avg_utilization_pct, 1)}%`}
-                    right={<Legend items={FLEET_STATES.map((f) => ({ label: f.label, color: f.color }))} />}
-                  >
-                    <FleetChart pool={p} />
-                  </Panel>
-                ))}
-              </div>
+            {pool && tab === "fleet" && (
+              <Panel
+                title={<WorkloadTitle workload={pool.workload} label={`${pool.label} fleet`} hw={hwShort} />}
+                subtitle={`${pool.unit}s per state · peak ${fmtInt(pool.summary.peak_active)} of ${fmtInt(pool.summary.total_units)} active · avg utilization ${fmtNum(pool.summary.avg_utilization_pct, 1)}%`}
+                right={<Legend items={FLEET_STATES.map((f) => ({ label: f.label, color: f.color }))} />}
+              >
+                <FleetChart pool={pool} />
+              </Panel>
             )}
 
-            {result && fac && tab === "power" && (
+            {pool && fac && tab === "power" && (
               <>
                 <div className="grid gap-4 xl:grid-cols-2">
                   <Panel
-                    title="Facility power draw by workload"
+                    title="Datacenter power draw"
                     subtitle={`MW incl. PUE ${ranParams?.pue} · peak ${fmtNum(fac.summary.peak_power_mw)} MW`}
                     right={
-                      <Legend
-                        items={[
-                          ...pools.map((p) => ({ label: p.label, color: WORKLOAD_COLOR[p.workload] })),
-                          ...(fac.summary.max_mw != null ? [{ label: "Facility cap", color: "var(--reference)", dashed: true }] : []),
-                        ]}
-                      />
+                      fac.summary.max_mw != null ? (
+                        <Legend items={[{ label: "Facility cap", color: "var(--reference)", dashed: true }]} />
+                      ) : undefined
                     }
                   >
-                    <FacilityPowerChart rows={fac.schedule} pools={pools} maxMw={fac.summary.max_mw} />
+                    <PowerChart pool={pool} maxMw={fac.summary.max_mw} />
                   </Panel>
                   <Panel
-                    title="Hourly utility cost by workload"
+                    title="Hourly utility cost"
                     subtitle={`USD at $${ranParams?.electricity_rate}/kWh · total ${fmtUsd(fac.summary.total_cost_usd)}`}
-                    right={<Legend items={pools.map((p) => ({ label: p.label, color: WORKLOAD_COLOR[p.workload] }))} />}
                   >
-                    <FacilityCostChart rows={fac.schedule} pools={pools} />
+                    <CostChart pool={pool} />
                   </Panel>
                 </div>
 
                 <div className="rounded-lg border border-line bg-surface">
                   <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                    <div className="flex flex-col gap-0.5 text-xs text-ink-2">
-                      {pools.map((p) => (
-                        <span key={p.workload}>
-                          <span className="font-medium text-ink">{p.label}:</span> {fmtUsd(p.summary.total_cost_usd)} ·{" "}
-                          {fmtNum(p.summary.total_energy_mwh, 0)} MWh · saves{" "}
-                          <span className="text-good">{fmtUsd(p.summary.savings_vs_always_on_usd)}</span> vs. all {p.unit}s on
-                        </span>
-                      ))}
-                      <span>
-                        <span className="font-medium text-ink">Facility:</span> always-on {fmtUsd(fac.summary.baseline_always_on_cost_usd)} → optimized{" "}
-                        {fmtUsd(fac.summary.total_cost_usd)}{" "}
-                        <span className="text-good">
-                          ({fmtNum((fac.summary.savings_vs_always_on_usd / fac.summary.baseline_always_on_cost_usd) * 100, 1)}% saved)
-                        </span>
+                    <div className="text-xs text-ink-2">
+                      Always-on {fmtUsd(fac.summary.baseline_always_on_cost_usd)} → optimized{" "}
+                      <span className="font-medium text-ink">{fmtUsd(fac.summary.total_cost_usd)}</span> ·{" "}
+                      {fmtNum(fac.summary.total_energy_mwh, 0)} MWh{" "}
+                      <span className="text-good">
+                        ({fmtNum((fac.summary.savings_vs_always_on_usd / fac.summary.baseline_always_on_cost_usd) * 100, 1)}% saved)
                       </span>
                     </div>
                     <div className="flex gap-2">
@@ -372,38 +345,22 @@ export default function Dashboard() {
                       <table className="w-full text-xs tabular">
                         <thead className="sticky top-0 bg-surface-2 text-ink-3">
                           <tr>
-                            <th className="px-3 py-2 text-left font-medium">Time</th>
-                            {pools.map((p) => (
-                              <th key={p.workload} colSpan={3} className="px-3 py-2 text-center font-medium">
-                                {p.label} ({p.unit}s)
-                              </th>
-                            ))}
-                            <th className="px-3 py-2 text-right font-medium">MW</th>
-                            <th className="px-3 py-2 text-right font-medium">Cost</th>
-                          </tr>
-                          <tr className="text-[10px]">
-                            <th />
-                            {pools.map((p) => ["Demand", "Active", "Idle"].map((h) => (
-                              <th key={p.workload + h} className="px-3 pb-1.5 text-right font-normal">
+                            {["Time", "Demand (tok/s)", `Active ${pool.unit}s`, "Idle", "Off", "Util %", "MW", "Cost"].map((h, i) => (
+                              <th key={h} className={`px-3 py-2 font-medium ${i === 0 ? "text-left" : "text-right"}`}>
                                 {h}
                               </th>
-                            )))}
-                            <th />
-                            <th />
+                            ))}
                           </tr>
                         </thead>
                         <tbody>
-                          {fac.schedule.map((r, t) => (
+                          {pool.schedule.map((r) => (
                             <tr key={r.timestamp} className="border-t border-line text-ink-2 hover:bg-surface-2">
                               <td className="whitespace-nowrap px-3 py-1.5 text-left text-ink">{fmtTime(r.timestamp)}</td>
-                              {pools.map((p) => {
-                                const row = p.schedule[t];
-                                return [
-                                  <td key="d" className="px-3 py-1.5 text-right">{fmtCompact(row.demand_tps)}</td>,
-                                  <td key="a" className={`px-3 py-1.5 text-right ${row.unserved_tps > 0 ? "text-critical" : ""}`}>{fmtInt(row.active)}</td>,
-                                  <td key="i" className="px-3 py-1.5 text-right">{fmtInt(row.idle)}</td>,
-                                ];
-                              })}
+                              <td className="px-3 py-1.5 text-right">{fmtCompact(r.demand_tps)}</td>
+                              <td className={`px-3 py-1.5 text-right ${r.unserved_tps > 0 ? "text-critical" : ""}`}>{fmtInt(r.active)}</td>
+                              <td className="px-3 py-1.5 text-right">{fmtInt(r.idle)}</td>
+                              <td className="px-3 py-1.5 text-right">{fmtInt(r.off)}</td>
+                              <td className="px-3 py-1.5 text-right">{fmtNum(r.utilization_pct, 1)}</td>
                               <td className="px-3 py-1.5 text-right">{fmtNum(r.power_mw, 2)}</td>
                               <td className="px-3 py-1.5 text-right">{fmtUsd(r.cost_usd)}</td>
                             </tr>

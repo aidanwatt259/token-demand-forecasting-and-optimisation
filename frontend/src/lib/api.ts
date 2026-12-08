@@ -15,20 +15,23 @@ export interface HardwareProfile {
   throughput: Record<WorkloadId, number | null>;
   sources: Record<string, string>;
   assumed: string[];
+  /** Fields derived from sources rather than published directly. */
+  estimated: string[];
 }
 
 export interface Workload {
   id: WorkloadId;
   label: string;
   model_filter: string;
-  default_hardware: HardwareId;
-  default_units: number;
+  /** Fleet size per hardware type that puts the forecast peak at ~70% of the fleet. */
+  default_units: Record<HardwareId, number>;
   default_demand_scale: number;
 }
 
 export interface AppConfig {
   hardware: HardwareProfile[];
   workloads: Workload[];
+  defaults: { workload: WorkloadId; hardware: HardwareId };
 }
 
 /** Mirror of backend/app/hardware.py so the sidebar renders before the API responds. */
@@ -37,39 +40,63 @@ export const CONFIG_FALLBACK: AppConfig = {
     {
       id: "dgx_h100", name: "NVIDIA DGX H100 (8x H100)", unit: "node", gpus_per_unit: 8,
       active_kw: 10.2, idle_kw: 2.5, off_kw: 0.1, throughput: { gpt35: 21500, gpt4: 28 },
-      sources: {}, assumed: ["idle_kw", "off_kw"],
+      sources: {}, assumed: ["idle_kw", "off_kw"], estimated: [],
     },
     {
       id: "gb200_nvl72", name: "NVIDIA GB200 NVL72 (72x B200, 36x Grace)", unit: "rack", gpus_per_unit: 72,
-      active_kw: 120, idle_kw: 15, off_kw: 1, throughput: { gpt35: null, gpt4: 8352 },
-      sources: {}, assumed: ["active_kw", "idle_kw", "off_kw"],
+      active_kw: 120, idle_kw: 15, off_kw: 1, throughput: { gpt35: 1548864, gpt4: 8352 },
+      sources: {}, assumed: ["active_kw", "idle_kw", "off_kw"], estimated: ["throughput.gpt35"],
     },
     {
       id: "dgx_b200", name: "NVIDIA DGX B200 (8x B200)", unit: "node", gpus_per_unit: 8,
       active_kw: 14.3, idle_kw: 3.4, off_kw: 0.15, throughput: { gpt35: 86048, gpt4: 464 },
-      sources: {}, assumed: ["active_kw", "idle_kw", "off_kw"],
+      sources: {}, assumed: ["active_kw", "idle_kw", "off_kw"], estimated: [],
     },
   ],
   workloads: [
-    { id: "gpt35", label: "GPT-3.5", model_filter: "ChatGPT", default_hardware: "dgx_h100", default_units: 10000, default_demand_scale: 6000000 },
-    { id: "gpt4", label: "GPT-4", model_filter: "GPT-4", default_hardware: "gb200_nvl72", default_units: 800, default_demand_scale: 150000 },
+    {
+      id: "gpt35", label: "GPT-3.5", model_filter: "ChatGPT", default_demand_scale: 6000000,
+      default_units: { dgx_h100: 10000, dgx_b200: 2500, gb200_nvl72: 140 },
+    },
+    {
+      id: "gpt4", label: "GPT-4", model_filter: "GPT-4", default_demand_scale: 150000,
+      default_units: { dgx_h100: 240000, dgx_b200: 14500, gb200_nvl72: 800 },
+    },
   ],
+  defaults: { workload: "gpt4", hardware: "gb200_nvl72" },
 };
 
-export interface WorkloadParams {
+/** One datacenter, one hardware type site-wide, one model stream. */
+export interface OptimizeParams {
   workload: WorkloadId;
   hardware_type: HardwareId;
   total_units: number;
   utilization_cap: number; // percent
   warm_buffer_pct: number;
   demand_scale: number;
-}
-
-export interface OptimizeParams {
   electricity_rate: number;
   pue: number;
   facility_max_mw: number | null;
-  workloads: WorkloadParams[];
+}
+
+/** Fleet size and demand scale reset to the defaults for this stream/hardware pairing. */
+export function withPairingDefaults(cfg: AppConfig, p: OptimizeParams): OptimizeParams {
+  const wl = cfg.workloads.find((w) => w.id === p.workload)!;
+  return { ...p, total_units: wl.default_units[p.hardware_type], demand_scale: wl.default_demand_scale };
+}
+
+export function defaultParams(cfg: AppConfig): OptimizeParams {
+  return withPairingDefaults(cfg, {
+    workload: cfg.defaults.workload,
+    hardware_type: cfg.defaults.hardware,
+    total_units: 0,
+    utilization_cap: 80,
+    warm_buffer_pct: 5,
+    demand_scale: 0,
+    electricity_rate: 0.12,
+    pue: 1.0,
+    facility_max_mw: null,
+  });
 }
 
 export interface ForecastMetrics {
@@ -140,7 +167,11 @@ export interface PoolResult {
   forecast_run: ForecastRun | null;
 }
 
-export type FacilityRow = { timestamp: string; power_mw: number; cost_usd: number } & Record<string, number | string>;
+export interface FacilityRow {
+  timestamp: string;
+  power_mw: number;
+  cost_usd: number;
+}
 
 export interface FacilitySummary {
   total_energy_mwh: number;
@@ -158,7 +189,7 @@ export interface FacilitySummary {
 }
 
 export interface OptimizeResponse {
-  pools: PoolResult[];
+  pool: PoolResult;
   facility: { schedule: FacilityRow[]; summary: FacilitySummary };
   params: OptimizeParams;
 }

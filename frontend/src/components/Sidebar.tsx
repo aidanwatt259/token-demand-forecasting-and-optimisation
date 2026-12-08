@@ -1,13 +1,15 @@
 "use client";
 
-import type { AppConfig, HardwareId, OptimizeParams, WorkloadParams } from "@/lib/api";
-import { WORKLOAD_COLOR } from "@/lib/api";
+import type { AppConfig, HardwareId, OptimizeParams, WorkloadId } from "@/lib/api";
+import { withPairingDefaults } from "@/lib/api";
 import { fmtInt } from "@/lib/format";
 
 interface Props {
   config: AppConfig;
   params: OptimizeParams;
   onChange: (p: OptimizeParams) => void;
+  /** Switch the model stream; resets fleet size and demand scale, then re-runs. */
+  onSwitchWorkload: (w: WorkloadId) => void;
   onRun: () => void;
   loading: boolean;
   dirty: boolean;
@@ -32,133 +34,24 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
   return <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">{children}</h3>;
 }
 
-function Spec({ label, value, assumed, source }: { label: string; value: string; assumed?: boolean; source?: string }) {
+function Spec({ label, value, badge, source }: { label: string; value: string; badge?: "assumed" | "estimated"; source?: string }) {
   return (
     <div title={source}>
       <dt className="text-ink-3">{label}</dt>
       <dd className="font-medium tabular text-ink">
         {value}
-        {assumed && <span className="ml-1 rounded bg-warning/15 px-1 text-[10px] font-normal text-warning">assumed</span>}
+        {badge && <span className="ml-1 rounded bg-warning/15 px-1 text-[10px] font-normal text-warning">{badge}</span>}
       </dd>
     </div>
   );
 }
 
-function WorkloadSection({
-  config,
-  wp,
-  onChange,
-}: {
-  config: AppConfig;
-  wp: WorkloadParams;
-  onChange: (w: WorkloadParams) => void;
-}) {
-  const meta = config.workloads.find((w) => w.id === wp.workload)!;
-  const hw = config.hardware.find((h) => h.id === wp.hardware_type) ?? config.hardware[0];
-  const set = <K extends keyof WorkloadParams>(k: K, v: WorkloadParams[K]) => onChange({ ...wp, [k]: v });
-  const tps = hw.throughput[wp.workload];
-  const isAssumed = (f: string) => hw.assumed.includes(f);
-
-  return (
-    <details open className="group rounded-lg border border-line bg-surface-2/40">
-      <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5">
-        <span className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full" style={{ background: WORKLOAD_COLOR[wp.workload] }} />
-          <span className="text-sm font-semibold text-ink">{meta.label}</span>
-          <span className="text-[11px] text-ink-3">“{meta.model_filter}” stream</span>
-        </span>
-        <span className="text-ink-3 transition group-open:rotate-90">›</span>
-      </summary>
-
-      <div className="flex flex-col gap-4 border-t border-line px-3 pb-4 pt-3">
-        <Field label="Hardware">
-          <select
-            className={inputCls}
-            value={wp.hardware_type}
-            onChange={(e) => set("hardware_type", e.target.value as HardwareId)}
-          >
-            {config.hardware.map((h) => (
-              <option key={h.id} value={h.id} disabled={h.throughput[wp.workload] == null}>
-                {h.name}
-                {h.throughput[wp.workload] == null ? " — no published figure" : ""}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <div className="rounded-md border border-line bg-surface p-3">
-          <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-ink-3">Per-{hw.unit} profile</div>
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
-            <Spec label="Active" value={`${hw.active_kw} kW`} assumed={isAssumed("active_kw")} source={hw.sources.active_kw} />
-            <Spec label="Idle" value={`${hw.idle_kw} kW`} assumed={isAssumed("idle_kw")} source={hw.sources.idle_kw} />
-            <Spec label="Off / standby" value={`${hw.off_kw} kW`} assumed={isAssumed("off_kw")} source={hw.sources.off_kw} />
-            <Spec
-              label={`${meta.label} output`}
-              value={tps != null ? `${fmtInt(tps)} tok/s` : "n/a"}
-              source={hw.sources[`throughput.${wp.workload}`]}
-            />
-          </dl>
-          <p className="mt-2 text-[10px] leading-snug text-ink-3">
-            {hw.gpus_per_unit} GPUs per {hw.unit}. Hover a value for its source.
-          </p>
-        </div>
-
-        <Field label="Fleet size" hint={`${hw.unit}s`}>
-          <input
-            className={inputCls}
-            type="number"
-            min={1}
-            step={1}
-            required
-            value={wp.total_units}
-            onChange={(e) => set("total_units", Math.round(Number(e.target.value)))}
-          />
-        </Field>
-
-        <Field label="Demand scale" hint="× forecast">
-          <input
-            className={inputCls}
-            type="number"
-            min={1}
-            step={1}
-            required
-            value={wp.demand_scale}
-            onChange={(e) => set("demand_scale", Number(e.target.value))}
-          />
-        </Field>
-
-        <Field label="Utilization cap" hint={`${wp.utilization_cap}%`}>
-          <input
-            className="w-full"
-            type="range"
-            min={50}
-            max={100}
-            step={1}
-            value={wp.utilization_cap}
-            onChange={(e) => set("utilization_cap", Number(e.target.value))}
-          />
-        </Field>
-
-        <Field label="Warm idle buffer" hint={`${wp.warm_buffer_pct}% of active`}>
-          <input
-            className="w-full"
-            type="range"
-            min={0}
-            max={25}
-            step={1}
-            value={wp.warm_buffer_pct}
-            onChange={(e) => set("warm_buffer_pct", Number(e.target.value))}
-          />
-        </Field>
-      </div>
-    </details>
-  );
-}
-
-export default function Sidebar({ config, params, onChange, onRun, loading, dirty }: Props) {
+export default function Sidebar({ config, params, onChange, onSwitchWorkload, onRun, loading, dirty }: Props) {
   const set = <K extends keyof OptimizeParams>(k: K, v: OptimizeParams[K]) => onChange({ ...params, [k]: v });
-  const setWorkload = (idx: number, w: WorkloadParams) =>
-    onChange({ ...params, workloads: params.workloads.map((x, i) => (i === idx ? w : x)) });
+  const meta = config.workloads.find((w) => w.id === params.workload)!;
+  const hw = config.hardware.find((h) => h.id === params.hardware_type) ?? config.hardware[0];
+  const tps = hw.throughput[params.workload];
+  const isAssumed = (f: string) => hw.assumed.includes(f);
 
   return (
     <aside className="flex w-full shrink-0 flex-col border-b border-line bg-surface lg:h-screen lg:w-[22rem] lg:border-b-0 lg:border-r">
@@ -166,7 +59,7 @@ export default function Sidebar({ config, params, onChange, onRun, loading, dirt
         <div className="grid h-7 w-7 place-items-center rounded-md bg-accent text-sm font-bold text-white">⚡</div>
         <div>
           <div className="text-sm font-semibold leading-tight">Fleet Dispatch</div>
-          <div className="text-[11px] text-ink-3">Facility controls</div>
+          <div className="text-[11px] text-ink-3">Datacenter controls</div>
         </div>
       </div>
 
@@ -177,6 +70,119 @@ export default function Sidebar({ config, params, onChange, onRun, loading, dirt
           onRun();
         }}
       >
+        <section className="flex flex-col gap-4">
+          <SectionTitle>Model stream</SectionTitle>
+          <div role="radiogroup" aria-label="Model stream" className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-surface-2 p-1">
+            {config.workloads.map((w) => {
+              const on = w.id === params.workload;
+              const supported = hw.throughput[w.id] != null;
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  disabled={loading || !supported}
+                  aria-label={w.label}
+                  title={supported ? undefined : `No ${w.label} figure for ${hw.name}`}
+                  onClick={() => !on && onSwitchWorkload(w.id)}
+                  className={`rounded-md px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed ${
+                    on ? "bg-accent text-white shadow-sm" : "text-ink-2 hover:bg-surface hover:text-ink disabled:opacity-50"
+                  }`}
+                >
+                  {w.label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="-mt-2 text-[11px] text-ink-3">Forecast from the “{meta.model_filter}” rows in Neon.</p>
+        </section>
+
+        <section className="flex flex-col gap-4">
+          <SectionTitle>Datacenter</SectionTitle>
+          <Field label="Hardware" hint="whole site">
+            <select
+              className={inputCls}
+              value={params.hardware_type}
+              onChange={(e) => onChange(withPairingDefaults(config, { ...params, hardware_type: e.target.value as HardwareId }))}
+            >
+              {config.hardware.map((h) => (
+                <option key={h.id} value={h.id} disabled={h.throughput[params.workload] == null}>
+                  {h.name}
+                  {h.throughput[params.workload] == null ? " — no figure" : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <div className="rounded-md border border-line bg-surface p-3">
+            <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-ink-3">Per-{hw.unit} profile</div>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+              <Spec label="Active" value={`${hw.active_kw} kW`} badge={isAssumed("active_kw") ? "assumed" : undefined} source={hw.sources.active_kw} />
+              <Spec label="Idle" value={`${hw.idle_kw} kW`} badge={isAssumed("idle_kw") ? "assumed" : undefined} source={hw.sources.idle_kw} />
+              <Spec label="Off / standby" value={`${hw.off_kw} kW`} badge={isAssumed("off_kw") ? "assumed" : undefined} source={hw.sources.off_kw} />
+              <Spec
+                label={`${meta.label} output`}
+                value={tps != null ? `${fmtInt(tps)} tok/s` : "n/a"}
+                badge={hw.estimated.includes(`throughput.${params.workload}`) ? "estimated" : undefined}
+                source={hw.sources[`throughput.${params.workload}`]}
+              />
+            </dl>
+            <p className="mt-2 text-[10px] leading-snug text-ink-3">
+              {hw.gpus_per_unit} GPUs per {hw.unit}. Hover a value for its source.
+            </p>
+          </div>
+
+          <Field label="Fleet size" hint={`${hw.unit}s`}>
+            <input
+              className={inputCls}
+              type="number"
+              min={1}
+              max={500000}
+              step={1}
+              required
+              value={params.total_units}
+              onChange={(e) => set("total_units", Math.round(Number(e.target.value)))}
+            />
+          </Field>
+
+          <Field label="Demand scale" hint="× forecast">
+            <input
+              className={inputCls}
+              type="number"
+              min={1}
+              step={1}
+              required
+              value={params.demand_scale}
+              onChange={(e) => set("demand_scale", Number(e.target.value))}
+            />
+          </Field>
+
+          <Field label="Utilization cap" hint={`${params.utilization_cap}%`}>
+            <input
+              className="w-full"
+              type="range"
+              min={50}
+              max={100}
+              step={1}
+              value={params.utilization_cap}
+              onChange={(e) => set("utilization_cap", Number(e.target.value))}
+            />
+          </Field>
+
+          <Field label="Warm idle buffer" hint={`${params.warm_buffer_pct}% of active`}>
+            <input
+              className="w-full"
+              type="range"
+              min={0}
+              max={25}
+              step={1}
+              value={params.warm_buffer_pct}
+              onChange={(e) => set("warm_buffer_pct", Number(e.target.value))}
+            />
+          </Field>
+        </section>
+
         <section className="flex flex-col gap-4">
           <SectionTitle>Facility</SectionTitle>
           <Field label="Electricity rate" hint="$ / kWh">
@@ -214,13 +220,6 @@ export default function Sidebar({ config, params, onChange, onRun, loading, dirt
               onChange={(e) => set("facility_max_mw", e.target.value === "" ? null : Number(e.target.value))}
             />
           </Field>
-        </section>
-
-        <section className="flex flex-col gap-3">
-          <SectionTitle>Workloads</SectionTitle>
-          {params.workloads.map((wp, i) => (
-            <WorkloadSection key={wp.workload} config={config} wp={wp} onChange={(w) => setWorkload(i, w)} />
-          ))}
         </section>
 
         <div className="sticky bottom-0 -mx-5 mt-auto border-t border-line bg-surface px-5 pb-1 pt-3">

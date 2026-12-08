@@ -38,24 +38,19 @@ export function timeTicks(rows: { timestamp: string }[]): string[] {
   return rows.filter((_, i) => i % step === 0).map((r) => r.timestamp);
 }
 
-/** Long format: one row per (timestamp, workload), plus facility totals. */
+/** One row per hour for the selected model stream and hardware. */
 export function resultToCsv(res: OptimizeResponse): string {
+  const p = res.pool;
   const header = [
     "timestamp", "workload", "hardware", "unit", "demand_output_tps", "active", "idle", "off",
     "served_capacity_tps", "unserved_tps", "utilization_pct", "power_mw", "energy_mwh", "cost_usd",
   ];
   const lines = [header.join(",")];
-  for (const p of res.pools) {
-    for (const r of p.schedule) {
-      lines.push([
-        r.timestamp, p.workload, p.hardware.id, p.unit, r.demand_tps, r.active, r.idle, r.off,
-        r.served_capacity_tps, r.unserved_tps, r.utilization_pct, r.power_mw, r.energy_mwh, r.cost_usd,
-      ].join(","));
-    }
-  }
-  const dt = res.facility.summary.interval_hours;
-  for (const r of res.facility.schedule) {
-    lines.push([r.timestamp, "facility", "", "", "", "", "", "", "", "", "", r.power_mw, (r.power_mw * dt).toFixed(4), r.cost_usd].join(","));
+  for (const r of p.schedule) {
+    lines.push([
+      r.timestamp, p.workload, p.hardware.id, p.unit, r.demand_tps, r.active, r.idle, r.off,
+      r.served_capacity_tps, r.unserved_tps, r.utilization_pct, r.power_mw, r.energy_mwh, r.cost_usd,
+    ].join(","));
   }
   return lines.join("\n");
 }

@@ -15,6 +15,9 @@ Sources
            10,756 tok/s = 4x H100 per GPU -> H100 ~2,690 tok/s/GPU. Latency limits
            (MLCommons rules, conversational): TTFT 2 s, TPOT 200 ms. Llama 2 70B is
            the GPT-3.5 proxy (Llama 2 paper, Table 4: MMLU 68.9 vs 70.0, GSM8K 56.8 vs 57.1).
+  [ESTIMATED] Derived from the sources above, not measured: GB200 NVL72 on the
+           GPT-3.5 proxy = MLPerf B200 Llama 2 70B (10,756 tok/s/GPU) x the NVL72/B200
+           per-GPU ratio on GPT-MoE-1.8T from [BW] (116 / 58 = 2x) x 72 GPUs.
   [ASSUMED] Not in any provided source; operator-editable assumption.
 """
 
@@ -32,14 +35,14 @@ class HardwareProfile(TypedDict):
     throughput: Dict[str, Optional[float]]  # workload id -> output tok/s per unit
     sources: Dict[str, str]  # field -> source tag / note
     assumed: List[str]  # fields that are assumptions
+    estimated: List[str]  # fields derived from sources rather than published directly
 
 
 class Workload(TypedDict):
     id: str
     label: str
     model_filter: str  # value of the "Model" column in Neon
-    default_hardware: str
-    default_units: int
+    default_units: Dict[str, int]  # hardware id -> fleet size putting the peak at ~70% of the fleet
     default_demand_scale: float
     color_slot: int
 
@@ -62,6 +65,7 @@ HARDWARE_PROFILES: Dict[str, HardwareProfile] = {
             "off_kw": "[ASSUMED] BMC/standby",
         },
         "assumed": ["idle_kw", "off_kw"],
+        "estimated": [],
     },
     "gb200_nvl72": {
         "id": "gb200_nvl72",
@@ -71,14 +75,16 @@ HARDWARE_PROFILES: Dict[str, HardwareProfile] = {
         "active_kw": 120.0,
         "idle_kw": 15.0,
         "off_kw": 1.0,
-        "throughput": {"gpt35": None, "gpt4": 8_352},
+        "throughput": {"gpt35": 1_548_864, "gpt4": 8_352},
         "sources": {
+            "throughput.gpt35": "[ESTIMATED] MLPerf B200 Llama 2 70B 10,756 tok/s/GPU x 2 (NVL72 vs B200 per GPU, [BW] 116/58) x 72",
             "throughput.gpt4": "[BW] GPT-MoE-1.8T 116 tok/s/GPU x 72",
             "active_kw": "[ASSUMED] team notebook value; datasheet gives only GPU TDP up to 1.2 kW (86.4 kW for 72 GPUs)",
             "idle_kw": "[ASSUMED] team notebook value",
             "off_kw": "[ASSUMED] pumps/BMC standby",
         },
         "assumed": ["active_kw", "idle_kw", "off_kw"],
+        "estimated": ["throughput.gpt35"],
     },
     "dgx_b200": {
         "id": "dgx_b200",
@@ -97,6 +103,7 @@ HARDWARE_PROFILES: Dict[str, HardwareProfile] = {
             "off_kw": "[ASSUMED]",
         },
         "assumed": ["active_kw", "idle_kw", "off_kw"],
+        "estimated": [],
     },
 }
 
@@ -105,8 +112,7 @@ WORKLOADS: Dict[str, Workload] = {
         "id": "gpt35",
         "label": "GPT-3.5",
         "model_filter": "ChatGPT",
-        "default_hardware": "dgx_h100",
-        "default_units": 10_000,
+        "default_units": {"dgx_h100": 10_000, "dgx_b200": 2_500, "gb200_nvl72": 140},
         "default_demand_scale": 6_000_000,
         "color_slot": 3,
     },
@@ -114,12 +120,17 @@ WORKLOADS: Dict[str, Workload] = {
         "id": "gpt4",
         "label": "GPT-4",
         "model_filter": "GPT-4",
-        "default_hardware": "gb200_nvl72",
-        "default_units": 800,
+        "default_units": {"dgx_h100": 240_000, "dgx_b200": 14_500, "gb200_nvl72": 800},
         "default_demand_scale": 150_000,
         "color_slot": 7,
     },
 }
+
+
+# The dashboard models one datacenter running one hardware type site-wide,
+# serving one model stream at a time.
+DEFAULT_WORKLOAD = "gpt4"
+DEFAULT_HARDWARE = "gb200_nvl72"
 
 
 def throughput(hw_id: str, workload: str) -> Optional[float]:

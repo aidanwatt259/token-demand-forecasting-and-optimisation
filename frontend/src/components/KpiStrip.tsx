@@ -1,27 +1,11 @@
 import type { OptimizeResponse } from "@/lib/api";
-import { WORKLOAD_COLOR } from "@/lib/api";
 import { fmtCompact, fmtInt, fmtNum, fmtUsd } from "@/lib/format";
 
-type Row = { color: string; label: string; value: string; warn?: boolean };
-
-function Tile({ label, value, rows, sub }: { label: string; value?: string; rows?: Row[]; sub?: React.ReactNode }) {
+function Tile({ label, value, sub, warn }: { label: string; value: string; sub?: React.ReactNode; warn?: boolean }) {
   return (
     <div className="rounded-lg border border-line bg-surface px-4 py-3.5">
       <div className="text-[11px] font-medium uppercase tracking-wider text-ink-3">{label}</div>
-      {value && <div className="mt-1 text-2xl font-semibold tracking-tight text-ink">{value}</div>}
-      {rows && (
-        <div className={`flex flex-col gap-1 ${value ? "mt-1.5" : "mt-2"}`}>
-          {rows.map((r) => (
-            <div key={r.label} className="flex items-center justify-between gap-3 text-sm">
-              <span className="flex items-center gap-1.5 text-ink-2">
-                <span className="h-2 w-2 rounded-full" style={{ background: r.color }} />
-                {r.label}
-              </span>
-              <span className={`font-semibold tabular ${r.warn ? "text-critical" : "text-ink"}`}>{r.value}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      <div className={`mt-1 text-2xl font-semibold tracking-tight tabular ${warn ? "text-critical" : "text-ink"}`}>{value}</div>
       {sub && <div className="mt-1 text-xs text-ink-2">{sub}</div>}
     </div>
   );
@@ -38,32 +22,27 @@ export default function KpiStrip({ result }: { result: OptimizeResponse | null }
       </div>
     );
   }
+  const p = result.pool;
+  const s = p.summary;
   const f = result.facility.summary;
-  const unserved = result.pools.filter((p) => p.summary.unserved_hours > 0);
+  const short = s.unserved_hours > 0;
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <Tile
         label="Peak output demand"
-        rows={result.pools.map((p) => ({
-          color: WORKLOAD_COLOR[p.workload],
-          label: p.label,
-          value: `${fmtCompact(p.summary.peak_demand_tps)} tok/s`,
-        }))}
+        value={`${fmtCompact(s.peak_demand_tps)} tok/s`}
+        sub={`${p.label} · max capacity ${fmtCompact(s.max_capacity_tps)} tok/s`}
       />
       <Tile
-        label="Peak active units"
-        rows={result.pools.map((p) => ({
-          color: WORKLOAD_COLOR[p.workload],
-          label: p.label,
-          value: `${fmtInt(p.summary.peak_active)} / ${fmtInt(p.summary.total_units)} ${p.unit}s`,
-          warn: p.summary.unserved_hours > 0,
-        }))}
+        label={`Peak active ${p.unit}s`}
+        value={`${fmtInt(s.peak_active)} / ${fmtInt(s.total_units)}`}
+        warn={short}
         sub={
-          unserved.length > 0 ? (
-            <span className="text-critical">
-              ▲ {unserved.map((p) => `${p.label}: ${p.summary.unserved_hours}h short`).join(" · ")}
-            </span>
-          ) : undefined
+          short ? (
+            <span className="text-critical">▲ demand exceeds capacity for {s.unserved_hours}h</span>
+          ) : (
+            `avg utilization ${fmtNum(s.avg_utilization_pct, 1)}%`
+          )
         }
       />
       <Tile
