@@ -150,6 +150,9 @@ export interface PoolSummary {
   total_cost_usd: number;
   baseline_always_on_cost_usd: number;
   savings_vs_always_on_usd: number;
+  savings_vs_always_on_pct: number;
+  baseline_power_mw: number;
+  baseline_energy_mwh: number;
   peak_power_mw: number;
   avg_utilization_pct: number;
   unserved_hours: number;
@@ -178,6 +181,9 @@ export interface FacilitySummary {
   total_cost_usd: number;
   baseline_always_on_cost_usd: number;
   savings_vs_always_on_usd: number;
+  savings_vs_always_on_pct: number;
+  baseline_energy_mwh: number;
+  energy_avoided_mwh: number;
   peak_power_mw: number;
   max_mw: number | null;
   hours_at_cap: number;

@@ -1,9 +1,21 @@
 import type { OptimizeResponse } from "@/lib/api";
 import { fmtCompact, fmtInt, fmtNum, fmtUsd } from "@/lib/format";
 
-function Tile({ label, value, sub, warn }: { label: string; value: string; sub?: React.ReactNode; warn?: boolean }) {
+function Tile({
+  label,
+  value,
+  sub,
+  warn,
+  accent,
+}: {
+  label: string;
+  value: string;
+  sub?: React.ReactNode;
+  warn?: boolean;
+  accent?: boolean;
+}) {
   return (
-    <div className="rounded-lg border border-line bg-surface px-4 py-3.5">
+    <div className={`rounded-lg border bg-surface px-4 py-3.5 ${accent ? "border-good/50" : "border-line"}`}>
       <div className="text-[11px] font-medium uppercase tracking-wider text-ink-3">{label}</div>
       <div className={`mt-1 text-2xl font-semibold tracking-tight tabular ${warn ? "text-critical" : "text-ink"}`}>{value}</div>
       {sub && <div className="mt-1 text-xs text-ink-2">{sub}</div>}
@@ -15,8 +27,8 @@ export default function KpiStrip({ result }: { result: OptimizeResponse | null }
   const dash = "—";
   if (!result) {
     return (
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        {["Peak output demand", "Peak active units", "Total energy", "Est. power cost"].map((l) => (
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-5">
+        {["Peak output demand", "Peak active units", "Total energy", "Est. power cost", "Saved by optimizer"].map((l) => (
           <Tile key={l} label={l} value={dash} />
         ))}
       </div>
@@ -27,7 +39,7 @@ export default function KpiStrip({ result }: { result: OptimizeResponse | null }
   const f = result.facility.summary;
   const short = s.unserved_hours > 0;
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
       <Tile
         label="Peak output demand"
         value={`${fmtCompact(s.peak_demand_tps)} tok/s`}
@@ -62,9 +74,16 @@ export default function KpiStrip({ result }: { result: OptimizeResponse | null }
       <Tile
         label="Est. power cost"
         value={fmtUsd(f.total_cost_usd)}
+        sub={`vs. ${fmtUsd(f.baseline_always_on_cost_usd)} with every ${p.unit} on · ${fmtInt(f.horizon_hours)}h`}
+      />
+      <Tile
+        label="Saved by optimizer"
+        value={fmtUsd(f.savings_vs_always_on_usd)}
+        accent
         sub={
           <span>
-            <span className="text-good">▼ {fmtUsd(f.savings_vs_always_on_usd)}</span> vs. always-on · {fmtInt(f.horizon_hours)}h
+            <span className="text-good">▼ {fmtNum(f.savings_vs_always_on_pct, 0)}%</span> power cost ·{" "}
+            {fmtInt(f.energy_avoided_mwh)} MWh avoided
           </span>
         }
       />

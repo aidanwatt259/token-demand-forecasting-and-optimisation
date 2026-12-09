@@ -189,7 +189,10 @@ def optimize_facility(timestamps: pd.Series, pools: List[Pool], fac: Facility) -
         cost = energy_kwh * fac.electricity_rate
         raw_cap = active * p.tps_per_unit
         util = np.divide(np.minimum(p.demand, served), raw_cap, out=np.zeros(T), where=raw_cap > 0)
-        baseline = N * hw["active_kw"] * fac.pue * dt_h * T * fac.electricity_rate
+        # "Without the optimizer": every unit in the fleet active for every hour.
+        baseline_kw = N * hw["active_kw"] * fac.pue
+        baseline_mwh = baseline_kw * dt_h * T / 1000
+        baseline = baseline_mwh * 1000 * fac.electricity_rate
 
         pool_out.append(
             {
@@ -223,6 +226,9 @@ def optimize_facility(timestamps: pd.Series, pools: List[Pool], fac: Facility) -
                     "total_cost_usd": round(float(cost.sum()), 2),
                     "baseline_always_on_cost_usd": round(baseline, 2),
                     "savings_vs_always_on_usd": round(baseline - float(cost.sum()), 2),
+                    "savings_vs_always_on_pct": round((1 - float(cost.sum()) / baseline) * 100, 2) if baseline > 0 else 0.0,
+                    "baseline_power_mw": round(baseline_kw / 1000, 4),
+                    "baseline_energy_mwh": round(baseline_mwh, 3),
                     "peak_power_mw": round(float(kw.max()) / 1000, 3) if T else 0.0,
                     "avg_utilization_pct": round(float(util.mean()) * 100, 2) if T else 0.0,
                     "unserved_hours": int((unserved > 1e-6).sum()),
@@ -234,6 +240,7 @@ def optimize_facility(timestamps: pd.Series, pools: List[Pool], fac: Facility) -
     total_kw = np.sum(pool_kw, axis=0) if pool_kw else np.zeros(T)
     total_cost = sum(po["summary"]["total_cost_usd"] for po in pool_out)
     baseline_total = sum(po["summary"]["baseline_always_on_cost_usd"] for po in pool_out)
+    baseline_mwh_total = sum(po["summary"]["baseline_energy_mwh"] for po in pool_out)
     cap_excess_kw = np.array([val(excess[t]) for t in idx]) if excess is not None else np.zeros(T)
     at_cap = (
         int((total_kw >= fac.max_mw * 1000 * 0.999).sum()) if fac.max_mw is not None else 0
@@ -257,6 +264,9 @@ def optimize_facility(timestamps: pd.Series, pools: List[Pool], fac: Facility) -
                 "total_cost_usd": round(total_cost, 2),
                 "baseline_always_on_cost_usd": round(baseline_total, 2),
                 "savings_vs_always_on_usd": round(baseline_total - total_cost, 2),
+                "savings_vs_always_on_pct": round((1 - total_cost / baseline_total) * 100, 2) if baseline_total > 0 else 0.0,
+                "baseline_energy_mwh": round(baseline_mwh_total, 3),
+                "energy_avoided_mwh": round(baseline_mwh_total - float(total_kw.sum() * dt_h) / 1000, 3),
                 "peak_power_mw": round(float(total_kw.max()) / 1000, 3) if T else 0.0,
                 "max_mw": fac.max_mw,
                 "hours_at_cap": at_cap,

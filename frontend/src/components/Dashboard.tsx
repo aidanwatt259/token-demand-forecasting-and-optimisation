@@ -298,11 +298,16 @@ export default function Dashboard() {
                 <div className="grid gap-4 xl:grid-cols-2">
                   <Panel
                     title="Datacenter power draw"
-                    subtitle={`MW incl. PUE ${ranParams?.pue} · peak ${fmtNum(fac.summary.peak_power_mw)} MW`}
+                    subtitle={`MW incl. PUE ${ranParams?.pue} · peak ${fmtNum(fac.summary.peak_power_mw)} MW · ${fmtInt(fac.summary.energy_avoided_mwh)} MWh avoided vs. every ${pool.unit} on`}
                     right={
-                      fac.summary.max_mw != null ? (
-                        <Legend items={[{ label: "Facility cap", color: "var(--reference)", dashed: true }]} />
-                      ) : undefined
+                      <Legend
+                        items={[
+                          { label: "Power draw", color: WORKLOAD_COLOR[pool.workload] },
+                          { label: "Avoided", color: "var(--text-muted)" },
+                          { label: `Every ${pool.unit} on`, color: "var(--text-secondary)", dashed: true },
+                          ...(fac.summary.max_mw != null ? [{ label: "Facility cap", color: "var(--reference)", dashed: true }] : []),
+                        ]}
+                      />
                     }
                   >
                     <PowerChart pool={pool} maxMw={fac.summary.max_mw} />

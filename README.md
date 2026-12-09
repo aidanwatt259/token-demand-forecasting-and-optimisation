@@ -170,8 +170,11 @@ values in the table above for the chosen stream and hardware.
 
 The response has two parts:
 - **`pool`**: the hourly `schedule` (demand, active/idle/off, utilization, MW, MWh, $, unserved) and a `summary`
-  (peak demand, peak active, energy, cost, always-on baseline and savings, shortfall hours), plus `data_source` and `forecast_run`.
-- **`facility`**: a summary with totals, peak MW, hours at the cap, solver status and solve time.
+  (peak demand, peak active, energy, cost, shortfall hours), plus `data_source` and `forecast_run`. The summary also compares
+  against an "every unit on" baseline (the whole fleet active at full power all day): `baseline_power_mw`,
+  `baseline_energy_mwh`, `baseline_always_on_cost_usd`, `savings_vs_always_on_usd` and `savings_vs_always_on_pct`.
+  The dashboard shows this as the "Saved by optimizer" tile and the hatched "avoided" area on the power chart.
+- **`facility`**: a summary with totals, savings and `energy_avoided_mwh`, peak MW, hours at the cap, solver status and solve time.
 
 Other endpoints:
 

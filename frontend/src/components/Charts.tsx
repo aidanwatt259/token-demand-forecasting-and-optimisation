@@ -166,11 +166,22 @@ export function FleetChart({ pool }: { pool: PoolResult }) {
 
 /* ---------- Tab 3: datacenter power + cost ---------- */
 
+type PowerRow = PoolRow & { baseline_mw: number; avoided_mw: number };
+
+/** Actual power draw, with the gap up to "every unit on all day" shaded as power avoided. */
 export function PowerChart({ pool, maxMw }: { pool: PoolResult; maxMw: number | null }) {
-  const rows = pool.schedule;
+  const baseline = pool.summary.baseline_power_mw;
+  const rows: PowerRow[] = pool.schedule.map((r) => ({
+    ...r,
+    baseline_mw: baseline,
+    avoided_mw: Math.max(baseline - r.power_mw, 0),
+  }));
   const color = WORKLOAD_COLOR[pool.workload];
-  const Tip = makeTooltip<PoolRow>(
-    [{ key: "power_mw", label: "Power draw", color, fmt: (n) => `${fmtNum(n, 2)} MW` }],
+  const Tip = makeTooltip<PowerRow>(
+    [
+      { key: "power_mw", label: "Power draw", color, fmt: (n) => `${fmtNum(n, 2)} MW` },
+      { key: "avoided_mw", label: "Avoided vs. all on", color: "var(--text-muted)", fmt: (n) => `${fmtNum(n, 2)} MW` },
+    ],
     (r) =>
       maxMw != null ? (
         <div className="mt-1 flex justify-between gap-4 border-t border-line pt-1 text-ink-2">
@@ -179,8 +190,9 @@ export function PowerChart({ pool, maxMw }: { pool: PoolResult; maxMw: number | 
         </div>
       ) : null,
   );
-  const yMax = niceCeil(Math.max(maxMw ?? 0, ...rows.map((r) => r.power_mw)) * 1.08);
+  const yMax = niceCeil(Math.max(maxMw ?? 0, baseline, ...rows.map((r) => r.power_mw)) * 1.08);
   const gid = `powerFill-${pool.workload}`;
+  const hid = `avoidedHatch-${pool.workload}`;
   return (
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={rows} margin={MARGIN}>
@@ -189,6 +201,9 @@ export function PowerChart({ pool, maxMw }: { pool: PoolResult; maxMw: number | 
             <stop offset="0%" stopColor={color} stopOpacity={0.35} />
             <stop offset="100%" stopColor={color} stopOpacity={0.04} />
           </linearGradient>
+          <pattern id={hid} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--text-secondary)" strokeWidth="2" strokeOpacity="0.5" />
+          </pattern>
         </defs>
         {GRID}
         <XAxis dataKey="timestamp" ticks={timeTicks(rows)} tickFormatter={fmtTick} {...AXIS} />
@@ -202,13 +217,30 @@ export function PowerChart({ pool, maxMw }: { pool: PoolResult; maxMw: number | 
         />
         <Tooltip content={<Tip />} cursor={CURSOR} />
         <Area
-          type="monotone"
+          type="stepAfter"
           dataKey="power_mw"
+          stackId="p"
           stroke={color}
           strokeWidth={2}
           fill={`url(#${gid})`}
           activeDot={{ r: 4, stroke: "var(--surface)", strokeWidth: 2 }}
           isAnimationActive={false}
+        />
+        <Area
+          type="stepAfter"
+          dataKey="avoided_mw"
+          stackId="p"
+          stroke="none"
+          fill={`url(#${hid})`}
+          activeDot={false}
+          isAnimationActive={false}
+        />
+        <ReferenceLine
+          y={baseline}
+          stroke="var(--text-secondary)"
+          strokeDasharray="2 3"
+          strokeWidth={1.5}
+          label={{ value: `Every ${pool.unit} on · ${fmtNum(baseline, 0)} MW`, position: "insideTopLeft", fill: "var(--text-secondary)", fontSize: 11 }}
         />
         {maxMw != null && (
           <ReferenceLine
