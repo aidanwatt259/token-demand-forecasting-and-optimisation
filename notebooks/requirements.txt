@@ -1,0 +1,9 @@
+# Packages for fleet_dispatch_optimization.ipynb
+pulp>=2.8
+highspy>=1.7
+pandas>=2.2
+numpy>=1.26
+matplotlib>=3.8
+# Only needed with USE_LIVE_NEON = True:
+# SQLAlchemy>=2.0
+# psycopg[binary]>=3.2
