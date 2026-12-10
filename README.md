@@ -161,7 +161,7 @@ One MILP covers the site's fleet over the whole horizon. For each hour *t*:
   "demand_scale": 150000,
   "max_ramp_units": null,
   "electricity_rate": 0.12,
-  "pue": 1.0,
+  "pue": 1.2,
   "facility_max_mw": null
 }
 ```

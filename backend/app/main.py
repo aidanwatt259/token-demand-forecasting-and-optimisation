@@ -54,7 +54,7 @@ class OptimizeRequest(BaseModel):
     demand_scale: Optional[float] = Field(None, gt=0, le=1e10, description="Raw trace forecast -> facility traffic")
     max_ramp_units: Optional[int] = Field(None, ge=1)
     electricity_rate: float = Field(0.12, gt=0, le=5, description="$/kWh")
-    pue: float = Field(1.0, ge=1.0, le=3.0)
+    pue: float = Field(1.2, ge=1.0, le=3.0, description="Facility overhead (cooling etc.): 1.2 = +20%")
     facility_max_mw: Optional[float] = Field(None, gt=0, le=10_000)
 
     @model_validator(mode="after")

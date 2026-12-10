@@ -98,7 +98,7 @@ export function defaultParams(cfg: AppConfig): OptimizeParams {
     warm_buffer_pct: 5,
     demand_scale: 0,
     electricity_rate: 0.12,
-    pue: 1.0,
+    pue: 1.2,
     facility_max_mw: null,
   });
 }
