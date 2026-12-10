@@ -1,6 +1,6 @@
 """Per-workload demand loader for the optimizer.
 
-Source of truth: the latest LightGBM run per workload written by `app.forecast`
+Source of truth: the latest forecast run per workload written by `app.forecast`
     forecast_runs(run_id, workload, created_at, output_share, metrics, ...)
     token_demand_forecast(run_id, workload, forecast_ts, tokens_per_sec, output_tokens_per_sec, ...)
 
@@ -38,7 +38,7 @@ LATEST_RUN_SQL = """
 CACHE_TTL_SECONDS = 300
 
 # Synthetic fallback: diurnal shape, raw scale near the real forecasts' peaks.
-_SYNTH = {"gpt35": (20.0, 0.133, 6), "gpt4": (25.0, 0.153, 8)}  # peak output tok/s, output share, phase
+_SYNTH = {"gpt35": (24.0, 0.133, 6), "gpt4": (15.0, 0.153, 8)}  # peak output tok/s, output share, phase
 
 DemandResult = Tuple[pd.DataFrame, str, Optional[Dict[str, Any]]]
 _cache: Dict[str, Tuple[float, DemandResult]] = {}

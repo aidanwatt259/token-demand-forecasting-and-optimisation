@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .data import invalidate_cache, load_workload_demand
 from .db import get_engine
-from .forecast import ForecastConfig, run_forecast, write_to_neon
+from .forecast import ForecastConfig, load_hourly, run_forecast, write_to_neon
 from .hardware import DEFAULT_HARDWARE, DEFAULT_WORKLOAD, HARDWARE_PROFILES, WORKLOADS, throughput
 from .optimizer import Facility, Pool, optimize_facility
 
@@ -73,9 +73,8 @@ class OptimizeRequest(BaseModel):
 
 class ForecastRequest(BaseModel):
     workloads: List[WorkloadId] = Field(default_factory=lambda: list(WORKLOADS))
-    source: Literal["ds3", "ds1and2"] = "ds3"
-    horizon: int = Field(24, ge=1, le=168)
-    backtest_days: int = Field(7, ge=0, le=21)
+    horizon: int = Field(24, ge=24, le=168, multiple_of=24)
+    backtest_days: int = Field(28, ge=0, le=28)
 
 
 _forecast_lock = threading.Lock()
@@ -122,9 +121,10 @@ def _train_and_store(req: ForecastRequest):
         raise HTTPException(status_code=409, detail="A forecast run is already in progress")
     try:
         runs = []
+        hourly = load_hourly()  # both LLMs' hourly tables, shared by the two models
         for wl in req.workloads:
             result = run_forecast(
-                ForecastConfig(workload=wl, source=req.source, horizon=req.horizon, backtest_days=req.backtest_days)
+                ForecastConfig(workload=wl, horizon=req.horizon, backtest_days=req.backtest_days), hourly
             )
             write_to_neon(result)
             run = dict(result["run"])
@@ -140,7 +140,7 @@ def _train_and_store(req: ForecastRequest):
 
 @app.post("/api/forecast/run")
 async def forecast_run(req: ForecastRequest = ForecastRequest()):
-    """Retrain one LightGBM model per workload on the Neon history and write fresh runs."""
+    """Retrain each workload's forecasting model on the Neon history and write fresh runs."""
     if not ALLOW_RETRAIN:
         raise HTTPException(status_code=403, detail="Retraining is disabled on this deployment")
     if get_engine() is None:

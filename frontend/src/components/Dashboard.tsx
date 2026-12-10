@@ -115,6 +115,10 @@ export default function Dashboard() {
       setRanParams(p);
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
+      // Never leave another stream's or hardware's results on screen under the new selection.
+      setResult((prev) =>
+        prev && (prev.pool.workload !== p.workload || prev.pool.hardware.id !== p.hardware_type) ? null : prev,
+      );
       const msg = (e as Error).message;
       setError(
         msg === "Failed to fetch" || msg.includes("NetworkError")
@@ -192,7 +196,7 @@ export default function Dashboard() {
               <p className="text-xs text-ink-3">
                 {pool
                   ? `${pool.label} on ${fmtInt(pool.summary.total_units)} × ${hwShort}  ·  $${ranParams?.electricity_rate}/kWh`
-                  : "LightGBM demand forecast → mixed-integer dispatch (PuLP)"}
+                  : "Hourly demand forecast → mixed-integer rack schedule"}
               </p>
             </div>
             <div className="flex items-center gap-2 text-xs">

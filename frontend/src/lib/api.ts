@@ -58,11 +58,11 @@ export const CONFIG_FALLBACK: AppConfig = {
   ],
   workloads: [
     {
-      id: "gpt35", label: "GPT-3.5", model_filter: "ChatGPT", default_demand_scale: 6000000,
+      id: "gpt35", label: "GPT-3.5", model_filter: "ChatGPT", default_demand_scale: 5000000,
       default_units: { dgx_h100: 10000, dgx_b200: 2500, gb200_nvl72: 140 },
     },
     {
-      id: "gpt4", label: "GPT-4", model_filter: "GPT-4", default_demand_scale: 150000,
+      id: "gpt4", label: "GPT-4", model_filter: "GPT-4", default_demand_scale: 250000,
       default_units: { dgx_h100: 240000, dgx_b200: 14500, gb200_nvl72: 800 },
     },
   ],
@@ -103,15 +103,15 @@ export function defaultParams(cfg: AppConfig): OptimizeParams {
   });
 }
 
+/** Backtest over the last test days, 1 hour ahead (Step 4 notebook). Below 1 beats "same as previous hour". */
 export interface ForecastMetrics {
   backtest_days: number;
+  backtest_hours: number;
+  baseline: string;
+  mase_vs_previous_hour: number;
+  msse_vs_previous_hour: number;
   mae_tokens_per_hour: number;
-  mase_vs_repeat_day: number | null;
   bias_pct: number;
-  cycle_peak_err_pct: number;
-  peak_hour_hit_pct: number;
-  naive_cycle_peak_err_pct: number;
-  naive_peak_hour_hit_pct: number;
 }
 
 export interface ForecastRun {

@@ -25,7 +25,7 @@ export default function ForecastCard({ pool }: { pool: PoolResult }) {
       </h2>
       <p className="mt-0.5 text-xs text-ink-3">
         {run
-          ? `LightGBM · ${run.n_train_hours.toLocaleString()} h of “${run.model_filter}” traffic · output share ${fmtNum(run.output_share * 100, 1)}% · run ${ago(run.created_at)}`
+          ? `${run.model} · ${run.n_train_hours.toLocaleString()} h of “${run.model_filter}” traffic · output share ${fmtNum(run.output_share * 100, 1)}% · run ${ago(run.created_at)}`
           : "No forecast in Neon yet (or database unreachable) — showing synthetic demand."}
       </p>
     </section>

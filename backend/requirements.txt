@@ -9,3 +9,4 @@ SQLAlchemy>=2.0
 psycopg[binary]>=3.2
 python-dotenv>=1.0
 lightgbm>=4.3
+scikit-learn>=1.4

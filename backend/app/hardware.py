@@ -113,7 +113,7 @@ WORKLOADS: Dict[str, Workload] = {
         "label": "GPT-3.5",
         "model_filter": "ChatGPT",
         "default_units": {"dgx_h100": 10_000, "dgx_b200": 2_500, "gb200_nvl72": 140},
-        "default_demand_scale": 6_000_000,
+        "default_demand_scale": 5_000_000,
         "color_slot": 3,
     },
     "gpt4": {
@@ -121,7 +121,7 @@ WORKLOADS: Dict[str, Workload] = {
         "label": "GPT-4",
         "model_filter": "GPT-4",
         "default_units": {"dgx_h100": 240_000, "dgx_b200": 14_500, "gb200_nvl72": 800},
-        "default_demand_scale": 150_000,
+        "default_demand_scale": 250_000,
         "color_slot": 7,
     },
 }

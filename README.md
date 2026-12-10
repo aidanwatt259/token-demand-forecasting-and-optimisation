@@ -1,15 +1,16 @@
 # DCRA: Data Center Rack Analyzer
 
 One datacenter, one hardware type for the whole site, one model stream at a
-time. A LightGBM model per stream (GPT-3.5 and GPT-4) forecasts next-day hourly
-token demand. A mixed-integer PuLP model then schedules the site's Active /
+time. The team's forecasting models (LightGBM for GPT-3.5, Hist Gradient
+Boosting for GPT-4, from `Step_4_Final_Models.ipynb`) forecast hourly token
+demand one hour ahead. A mixed-integer PuLP model then schedules the site's Active /
 Idle / Off hardware hour by hour, with an optional facility power cap. The
 operator dashboard switches between the two streams and between hardware
 types, and shows demand, fleet state, megawatts and dollars.
 
 ```
 backend/app/hardware.py   Hardware profiles (sourced specs) + workload defaults
-backend/app/forecast.py   LightGBM forecaster per workload: Neon history -> Neon forecast table
+backend/app/forecast.py   Forecaster per workload (port of Step_4_Final_Models.ipynb): Neon history -> Neon forecast table
 backend/app/data.py       Reads the latest forecast run per workload (synthetic fallback)
 backend/app/optimizer.py  PuLP dispatch model
 backend/app/main.py       FastAPI (config, forecast, optimize endpoints)
@@ -27,8 +28,8 @@ the fleet; switching the stream also re-runs the optimizer straight away.
 
 | Stream | `Model` value in Neon | Demand scale | DGX H100 | DGX B200 | GB200 NVL72 |
 |---|---|---|---|---|---|
-| `gpt35` GPT-3.5 | `ChatGPT` | 6,000,000× | 10,000 nodes | 2,500 nodes | 140 racks |
-| `gpt4` GPT-4 | `GPT-4` | 150,000× | 240,000 nodes | 14,500 nodes | 800 racks |
+| `gpt35` GPT-3.5 | `ChatGPT` | 5,000,000× | 10,000 nodes | 2,500 nodes | 140 racks |
+| `gpt4` GPT-4 | `GPT-4` | 250,000× | 240,000 nodes | 14,500 nodes | 800 racks |
 
 Demand scale belongs to the stream, so changing hardware never changes the
 demand, only how many machines it takes to serve it.
@@ -56,8 +57,8 @@ Response/Total token share for that stream (GPT-3.5 ≈ 13.3%, GPT-4 ≈ 15.3%).
 ## Data flow
 
 ```
-Neon: "historical_tokens(ds3)"      raw request logs, Model = 'ChatGPT' | 'GPT-4'
-        │  python -m app.forecast   per workload: hourly aggregate -> burst cap -> LightGBM -> 24 h recursive forecast
+Neon: "historical_tokens(ds1and2)", "historical_tokens(ds3)"   raw request logs, Model = 'ChatGPT' | 'GPT-4'
+        │  python -m app.forecast   per workload: hourly tables -> 48 features -> tuned model -> 1 h ahead, retrained daily
         ▼
 Neon: forecast_runs                 one row per (run, workload): training window, output_share, backtest metrics (JSONB)
 Neon: token_demand_forecast         run_id, workload, forecast_ts, hour_of_day,
@@ -82,9 +83,8 @@ cd backend && .venv/bin/python -m app.forecast
 Options:
 - `--workload all|gpt35|gpt4` (default `all`)
 - `--dry-run` (backtest and print only)
-- `--horizon 168`
-- `--source ds1and2`
-- `--backtest-days 7`
+- `--horizon 48` (whole days; default 24)
+- `--backtest-days 7` (default 28, as in the notebook)
 
 **Terminal 1 — API (http://localhost:8000, docs at /docs)**
 ```bash
@@ -104,25 +104,36 @@ The API serves a synthetic 24-hour series for a workload, and the UI shows a
 
 ## Forecasting model (`backend/app/forecast.py`)
 
-This is a port of the LightGBM setup in `notebooks/Model_Testing_v3.ipynb`, run
-on `lightgbm` directly. It trains once per workload on that workload's rows
-(`WHERE "Model" = …`). Both series are reindexed to the same hourly span, so the
-forecasts line up.
+This is a port of the team's `Step_4_Final_Models.ipynb` (Part 3, the tuned
+winners). It uses the notebook's code and settings, so on the same data it
+gives the same forecasts hour for hour.
 
-- **Series:** hourly totals. Zero hours are interpolated, and the run refuses series with more than 10% gaps.
-- **Target:** bursts are capped at the 99.5th percentile of the training data, and the model is fitted on log(demand).
-- **Features:** lags of 1, 2, 3, 24, 48 and 168 h; mean and std of the previous 24 h; hour and weekday sin/cos; a weekend flag.
-- **Forecast:** recursive, multi-step (default 24 h, the next day).
-- **Backtest:** runs on every forecast. It makes 7 rolling next-day forecasts and scores them against "repeat the last day". It reports:
-  - MASE (below 1 beats the seasonal naive forecast);
-  - daily peak-level error;
-  - peak-hour hit rate.
+- **Data:** one hourly table per LLM on the trace's true clock, with token
+  totals, requests, failures, response and API tokens, the biggest request and
+  the tokens in each 5-minute slice. Days no file covers are missing, not
+  zero. Days copied from the week before are removed.
+- **Features:** the notebook's 48. These include lags, recent level and
+  volatility, how the previous hour ended, the usual level for this hour, the
+  type of traffic and the other LLM's previous hour. Each uses only data up
+  to the end of the previous hour.
+- **Models:** each stream uses the model that ranked first on test MASE in
+  the notebook, with its tuned settings.
+  - GPT-3.5: LightGBM on the detrended and deseasonalized target.
+  - GPT-4: Hist Gradient Boosting on the detrended target.
+- **Forecast:** one hour ahead, retrained every 24 hours. The dashboard's 24
+  hours are the last day of the trace (30 Sep 2024).
+- **Backtest:** the notebook's last 28 days, scored with MASE and MSSE
+  against "same as the previous hour" (below 1 beats it). Stored in
+  `forecast_runs.metrics`.
 
-  These go in `forecast_runs.metrics` and are shown on the Demand tab.
+Neon holds trace files 1 and 3 only; file 2 was never loaded. Training
+therefore has fewer hours than the notebook, and the test scores differ
+slightly:
 
-Current backtests on ds3:
-- **GPT-3.5:** MASE 0.61. The bias is about −52%, because the model is fitted on log demand and so predicts close to the median.
-- **GPT-4:** MASE 0.99, only marginally better than naive. The UI flags this.
+| Stream | Test MASE (dashboard) | Test MASE (notebook) |
+|---|---|---|
+| GPT-3.5 | 0.778 | 0.764 |
+| GPT-4 | 0.883 | 0.875 |
 
 **Demand scale.** The trace is a small sample, so forecasts are stored at raw
 scale. The optimizer multiplies `output_tokens_per_sec` by each workload's
@@ -158,7 +169,7 @@ One MILP covers the site's fleet over the whole horizon. For each hour *t*:
   "total_units": 800,
   "utilization_cap": 80,
   "warm_buffer_pct": 5,
-  "demand_scale": 150000,
+  "demand_scale": 250000,
   "max_ramp_units": null,
   "electricity_rate": 0.12,
   "pue": 1.2,
@@ -181,7 +192,7 @@ Other endpoints:
 | Endpoint | What it does |
 |---|---|
 | `GET /api/config` | Hardware profiles (with sources), stream defaults and the opening stream/hardware. |
-| `POST /api/forecast/run` | Retrains and writes new runs. Body is optional: `workloads`, `source`, `horizon`, `backtest_days`. |
+| `POST /api/forecast/run` | Retrains and writes new runs. Body is optional: `workloads`, `horizon` (whole days), `backtest_days` (default 28). |
 | `GET /api/forecast/latest` | Latest run and hourly rows per workload. |
 | `GET /api/health` | Data source and active run id per workload. |
 
@@ -230,5 +241,6 @@ Then open http://localhost:8010.
 
 ### Forecast schedule
 
-Run `python -m app.forecast` daily (cron, GitHub Actions or a Render cron job)
-with `DATABASE_URL` set, so the dashboard always shows the next day's forecasts.
+The trace is historical, so the forecast always covers its last day and a
+rerun gives the same result. Rerun `python -m app.forecast` only after new
+logs are loaded into Neon or the model changes.
