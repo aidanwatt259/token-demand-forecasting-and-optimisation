@@ -1,3 +1,4 @@
+// Empty string = same origin (the dashboard is served by the API itself in production).
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
 export type WorkloadId = "gpt35" | "gpt4";
@@ -32,6 +33,8 @@ export interface AppConfig {
   hardware: HardwareProfile[];
   workloads: Workload[];
   defaults: { workload: WorkloadId; hardware: HardwareId };
+  /** False on the public deployment: the Retrain button is hidden. */
+  retrain_enabled: boolean;
 }
 
 /** Mirror of backend/app/hardware.py so the sidebar renders before the API responds. */
@@ -64,6 +67,7 @@ export const CONFIG_FALLBACK: AppConfig = {
     },
   ],
   defaults: { workload: "gpt4", hardware: "gb200_nvl72" },
+  retrain_enabled: false,
 };
 
 /** One datacenter, one hardware type site-wide, one model stream. */

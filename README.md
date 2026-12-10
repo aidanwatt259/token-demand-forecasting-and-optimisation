@@ -187,8 +187,48 @@ Other endpoints:
 
 ## Deploying
 
-- **Forecast schedule:** run `python -m app.forecast` every day (cron, GitHub Actions or a Render cron job), so the optimizer always has the next day's forecasts.
-- **Backend:** any Python host (Render, Fly.io, Railway).
-  - Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
-  - Set `DATABASE_URL` and `CORS_ORIGINS=https://your-frontend.vercel.app`.
-- **Frontend:** Vercel, with root directory `frontend/` and `NEXT_PUBLIC_API_URL=https://your-api.example.com`.
+The `Dockerfile` builds **one service with one public URL**. The dashboard is
+built to static files, and the FastAPI server hosts them at `/` alongside the
+API at `/api`, so no CORS or second service is needed.
+
+The public deployment is **view-only**. `ALLOW_RETRAIN=false` hides the
+Retrain button and makes `POST /api/forecast/run` return 403, so nobody with
+the link can retrain models or write to Neon. Retrain from a local checkout
+(`ALLOW_RETRAIN` defaults to `true` there). The hosted app picks up the new
+forecasts from Neon within 5 minutes.
+
+### Render (recommended, free tier available)
+
+1. Sign in at [render.com](https://render.com) with GitHub.
+2. **New → Blueprint**, then pick this repository. Render reads `render.yaml`.
+3. When it asks for `DATABASE_URL`, paste the Neon connection string. It is
+   stored in Render, not in git.
+4. Deploy. The dashboard is live at `https://fleet-dispatch-XXXX.onrender.com`,
+   and every push to `main` redeploys it.
+
+The free plan sleeps after 15 minutes without visitors, and the first visit
+after that takes about a minute to wake up. Before a presentation, open the
+link a minute early, or switch the service to the Starter plan, which stays on.
+
+### Anywhere else with Docker
+
+```bash
+docker build -t fleet-dispatch .
+docker run -p 8000:8000 -e DATABASE_URL='postgresql://...' fleet-dispatch
+```
+
+This works the same on Railway, Fly.io, Google Cloud Run or a VM.
+
+### Try the production build locally
+
+```bash
+cd frontend && NEXT_PUBLIC_API_URL= npm run build && cd ..
+cd backend && FRONTEND_DIR=../frontend/out ALLOW_RETRAIN=false .venv/bin/uvicorn app.main:app --port 8010
+```
+
+Then open http://localhost:8010.
+
+### Forecast schedule
+
+Run `python -m app.forecast` daily (cron, GitHub Actions or a Render cron job)
+with `DATABASE_URL` set, so the dashboard always shows the next day's forecasts.

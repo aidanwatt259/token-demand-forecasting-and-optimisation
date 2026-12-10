@@ -1,0 +1,16 @@
+# Render Blueprint: one web service built from the Dockerfile.
+# In Render: New > Blueprint > pick this repo. Render asks for DATABASE_URL
+# (paste the Neon connection string there; it is never stored in git).
+services:
+  - type: web
+    name: fleet-dispatch
+    runtime: docker
+    plan: free # free sleeps after 15 min idle (~1 min to wake); "starter" stays on
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true # redeploys on every push to main
+    envVars:
+      - key: DATABASE_URL
+        sync: false # entered in the Render dashboard, not committed
+      - key: ALLOW_RETRAIN
+        value: "false"

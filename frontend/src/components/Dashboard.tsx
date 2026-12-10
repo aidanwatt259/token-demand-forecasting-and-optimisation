@@ -118,7 +118,7 @@ export default function Dashboard() {
       const msg = (e as Error).message;
       setError(
         msg === "Failed to fetch" || msg.includes("NetworkError")
-          ? `Cannot reach the optimizer API at ${API_URL}. Is the FastAPI backend running?`
+          ? `Cannot reach the optimizer API at ${API_URL || window.location.origin}. Is the FastAPI backend running?`
           : msg,
       );
     } finally {
@@ -142,7 +142,7 @@ export default function Dashboard() {
       await run(ranParams ?? params); // re-optimize on the fresh forecasts
     } catch (e) {
       const msg = (e as Error).message;
-      setRetrainError(msg === "Failed to fetch" ? `Cannot reach the API at ${API_URL}.` : msg);
+      setRetrainError(msg === "Failed to fetch" ? `Cannot reach the API at ${API_URL || window.location.origin}.` : msg);
     } finally {
       setRetraining(false);
     }
@@ -268,15 +268,17 @@ export default function Dashboard() {
                   <h2 className="text-sm font-semibold text-ink">Forecast model</h2>
                   <div className="flex items-center gap-3">
                     {retrainError && <span className="text-xs text-critical">{retrainError}</span>}
-                    <button
-                      onClick={retrain}
-                      disabled={retraining}
-                      title="Retrains the GPT-3.5 and GPT-4 models so either stream is current"
-                      className="flex items-center gap-2 rounded-md border border-line-strong px-3 py-1.5 text-xs text-ink-2 transition hover:text-ink disabled:cursor-wait disabled:opacity-70"
-                    >
-                      {retraining && <span className="h-3 w-3 animate-spin rounded-full border-2 border-line-strong border-t-accent" />}
-                      {retraining ? "Retraining forecasts…" : "↻ Retrain forecasts"}
-                    </button>
+                    {config.retrain_enabled && (
+                      <button
+                        onClick={retrain}
+                        disabled={retraining}
+                        title="Retrains the GPT-3.5 and GPT-4 models so either stream is current"
+                        className="flex items-center gap-2 rounded-md border border-line-strong px-3 py-1.5 text-xs text-ink-2 transition hover:text-ink disabled:cursor-wait disabled:opacity-70"
+                      >
+                        {retraining && <span className="h-3 w-3 animate-spin rounded-full border-2 border-line-strong border-t-accent" />}
+                        {retraining ? "Retraining forecasts…" : "↻ Retrain forecasts"}
+                      </button>
+                    )}
                   </div>
                 </div>
                 <ForecastCard pool={pool} />

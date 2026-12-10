@@ -1,4 +1,8 @@
-"""FastAPI entrypoint: `uvicorn app.main:app --reload --port 8000` from /backend."""
+"""FastAPI entrypoint: `uvicorn app.main:app --reload --port 8000` from /backend.
+
+When FRONTEND_DIR points at the static Next.js export (frontend/out), the same
+server also serves the dashboard, so one service and one URL host everything.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from typing import Dict, List, Literal, Optional
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
 from .data import invalidate_cache, load_workload_demand
@@ -21,6 +26,9 @@ from .optimizer import Facility, Pool, optimize_facility
 logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="Fleet Dispatch Optimizer", version="3.0.0")
+
+# Retraining writes to Neon and is CPU-heavy: turn it off on a public deployment.
+ALLOW_RETRAIN = os.getenv("ALLOW_RETRAIN", "true").strip().lower() in ("1", "true", "yes")
 
 _origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
 app.add_middleware(
@@ -89,6 +97,7 @@ def config():
         "hardware": list(HARDWARE_PROFILES.values()),
         "workloads": list(WORKLOADS.values()),
         "defaults": {"workload": DEFAULT_WORKLOAD, "hardware": DEFAULT_HARDWARE},
+        "retrain_enabled": ALLOW_RETRAIN,
     }
 
 
@@ -132,6 +141,8 @@ def _train_and_store(req: ForecastRequest):
 @app.post("/api/forecast/run")
 async def forecast_run(req: ForecastRequest = ForecastRequest()):
     """Retrain one LightGBM model per workload on the Neon history and write fresh runs."""
+    if not ALLOW_RETRAIN:
+        raise HTTPException(status_code=403, detail="Retraining is disabled on this deployment")
     if get_engine() is None:
         raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
     try:
@@ -168,3 +179,9 @@ async def optimize(req: OptimizeRequest = OptimizeRequest()):
     po["data_source"] = source
     po["forecast_run"] = run
     return {"pool": po, "facility": result["facility"], "params": req.model_dump()}
+
+
+# Serve the static dashboard last, so every /api route above takes precedence.
+_frontend_dir = os.getenv("FRONTEND_DIR")
+if _frontend_dir and os.path.isdir(_frontend_dir):
+    app.mount("/", StaticFiles(directory=_frontend_dir, html=True), name="frontend")
