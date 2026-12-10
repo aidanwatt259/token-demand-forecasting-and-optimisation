@@ -1,4 +1,4 @@
-# ⚡ Datacenter Fleet Dispatch Optimizer
+# DCRA: Data Center Rack Analyzer
 
 One datacenter, one hardware type for the whole site, one model stream at a
 time. A LightGBM model per stream (GPT-3.5 and GPT-4) forecasts next-day hourly

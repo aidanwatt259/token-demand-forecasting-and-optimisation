@@ -188,7 +188,7 @@ export default function Dashboard() {
           {/* Header */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="text-lg font-semibold tracking-tight">Datacenter Hardware Dispatch</h1>
+              <h1 className="text-lg font-semibold tracking-tight">Data Center Rack Analyzer</h1>
               <p className="text-xs text-ink-3">
                 {pool
                   ? `${pool.label} on ${fmtInt(pool.summary.total_units)} × ${hwShort}  ·  $${ranParams?.electricity_rate}/kWh`

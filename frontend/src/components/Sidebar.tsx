@@ -56,10 +56,11 @@ export default function Sidebar({ config, params, onChange, onSwitchWorkload, on
   return (
     <aside className="flex w-full shrink-0 flex-col border-b border-line bg-surface lg:h-screen lg:w-[22rem] lg:border-b-0 lg:border-r">
       <div className="flex items-center gap-2.5 border-b border-line px-5 py-4">
-        <div className="grid h-7 w-7 place-items-center rounded-md bg-accent text-sm font-bold text-white">⚡</div>
+        {/* eslint-disable-next-line @next/next/no-img-element -- static export, no image optimizer */}
+        <img src="/dcra-mark.png" alt="DCRA logo" width={32} height={32} className="h-8 w-8 shrink-0" />
         <div>
-          <div className="text-sm font-semibold leading-tight">Fleet Dispatch</div>
-          <div className="text-[11px] text-ink-3">Datacenter controls</div>
+          <div className="text-base font-bold leading-tight tracking-wide">DCRA</div>
+          <div className="text-[11px] text-ink-3">Data Center Rack Analyzer</div>
         </div>
       </div>
 

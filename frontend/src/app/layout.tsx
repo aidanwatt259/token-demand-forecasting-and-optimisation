@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Fleet Dispatch Operator",
-  description: "Datacenter hardware dispatch optimizer",
+  title: "DCRA · Data Center Rack Analyzer",
+  description: "Forecasts AI demand and schedules which data center racks to run each hour",
 };
 
 export default function RootLayout({
